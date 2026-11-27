@@ -446,7 +446,7 @@ local function MorganCreateFallbackLib()
 		updateBtn.Position = UDim2.new(1, -228, 0.5, 0)
 		updateBtn.Size = UDim2.fromOffset(108, 26)
 		updateBtn.BackgroundColor3 = Color3.fromRGB(28, 17, 52)
-		updateBtn.Text = "v4.0 • GitHub"
+		updateBtn.Text = "v4.2 • GitHub"
 		updateBtn.TextColor3 = Color3.fromRGB(224, 210, 255)
 		updateBtn.TextSize = 10
 		updateBtn.Font = Enum.Font.GothamBold
@@ -475,7 +475,7 @@ local function MorganCreateFallbackLib()
 		end)
 		function lib._SetUpdateBadge(badgeText, isNew)
 			pcall(function()
-				updateBtn.Text = tostring(badgeText or "v4.0 • GitHub")
+				updateBtn.Text = tostring(badgeText or "v4.2 • GitHub")
 				if isNew then
 					TweenService:Create(updateBtn, TweenInfo.new(0.22), {
 						BackgroundColor3 = Color3.fromRGB(16, 78, 56),
@@ -1234,6 +1234,7 @@ local function MorganCreateFallbackLib()
 			["Mirage & V4 Trial"] = { tag = "V4" },
 			["Discord Webhook"] = { tag = "DC" },
 			["Mod Profiles"] = { tag = "PR" },
+			["Dungeons"] = { tag = "DG" },
 		}
 
 		do
@@ -2549,6 +2550,7 @@ local function MorganBootUI(M)
 			{ "MirageV4", "Mirage & V4 Trial", "10734949856" },
 			{ "DiscordSync", "Discord Webhook", "10734910680" },
 			{ "Presets", "Mod Profiles", "10734950309" },
+			{ "Dungeons", "Dungeons", "10723407389" },
 		}
 		for _, spec in ipairs(tabSpecs) do
 			local created = v10:CreateTab({ Name = spec[2], Icon = "rbxassetid://" .. spec[3] })
@@ -2706,7 +2708,7 @@ local function MorganInitCore1(M)
 
 	-- Cleanup any stale UI / intro objects from previous runs
 	pcall(function()
-		for _, oldName in ipairs({ "MorganHub_Background", "MorganHub_Decor", "MorganHub_IntroOverlay", "MorganHub_Crosshair", "MorganHub_FPS", "MorganHub_TargetHUD", "MorganHub_MiniHUD", "MorganHub_DPS", "MorganHub_Ambush", "MorganHub_Ledger", "MorganHub_MusicDeck", "MorganHub_SpawnBanner", "MorganHub_ComboHUD", "MorganHub_BountyHUD", "MorganHub_V4Radar" }) do
+		for _, oldName in ipairs({ "MorganHub_Background", "MorganHub_Decor", "MorganHub_IntroOverlay", "MorganHub_Crosshair", "MorganHub_FPS", "MorganHub_TargetHUD", "MorganHub_MiniHUD", "MorganHub_DPS", "MorganHub_Ambush", "MorganHub_Ledger", "MorganHub_MusicDeck", "MorganHub_SpawnBanner", "MorganHub_ComboHUD", "MorganHub_BountyHUD", "MorganHub_V4Radar", "MorganHub_DungeonHUD" }) do
 			local oldGui = playerGui and playerGui:FindFirstChild(oldName)
 			if oldGui then
 				oldGui:Destroy()
@@ -5472,6 +5474,122 @@ local function MorganInitCore2(M)
 		end
 	end
 
+	tbl23.ExecuteGunAttack = function(arg, gunTool, customTargetPart, customPredPos)
+		local okG, errG = pcall(function()
+			local nowG = tick()
+			if nowG - (arg.__cache.attack.lastGunTime or 0) < 0.06 then
+				return
+			end
+			arg.__cache.attack.lastGunTime = nowG
+
+			local character = localPlayer and localPlayer.Character
+			local hrp = character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
+			if not (character and hrp) then
+				return
+			end
+
+			local tool = gunTool or character:FindFirstChildOfClass("Tool")
+			if not tool or tool.Parent ~= character then
+				return
+			end
+
+			-- Lazily ensure Gun & Attack remotes exist
+			if tbl6 and tbl6.Net then
+				tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
+				tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
+				tbl7.ShootGunEvent = tbl7.ShootGunEvent or tbl6.Net:FindFirstChild("RE/ShootGunEvent")
+			end
+
+			local targetPart = customTargetPart
+			if not (targetPart and targetPart.Parent) then
+				local bestDist = 650
+				for _, folder in ipairs({ tbl6.Enemies, tbl6.Characters }) do
+					if folder then
+						for _, child in ipairs(folder:GetChildren()) do
+							if child ~= character then
+								local hum = child:FindFirstChildOfClass("Humanoid")
+								local tp = child:FindFirstChild("Head") or child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
+								if hum and hum.Health > 0 and tp and not child:FindFirstChildOfClass("ForceField") then
+									local d = (tp.Position - hrp.Position).Magnitude
+									if d < bestDist then
+										bestDist = d
+										targetPart = tp
+									end
+								end
+							end
+						end
+					end
+				end
+			end
+
+			if not (targetPart and targetPart.Parent) then
+				return
+			end
+
+			local targetModel = targetPart.Parent
+			if targetModel:IsA("Accessory") and targetModel.Parent then
+				targetModel = targetModel.Parent
+			end
+			local hitPart = targetModel:FindFirstChild("Head") or targetModel:FindFirstChild("HumanoidRootPart") or targetPart
+			local predPos = customPredPos or hitPart.Position
+			local dirVec = predPos - hrp.Position
+			local unitDir = (dirVec.Magnitude > 0.001) and dirVec.Unit or hrp.CFrame.LookVector
+
+			-- Update ReplicatedStorage.Mouse so Dragonstorm / directional guns fire toward target
+			pcall(function()
+				local mouseMod = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Mouse")
+				local Mouse = mouseMod and require(mouseMod)
+				if Mouse then
+					Mouse.Hit = CFrame.new(predPos)
+					Mouse.Target = hitPart
+				end
+			end)
+
+			-- 1) Primary ShootGunEvent (ranged Dragonstorm & Gun projectile registration)
+			if tbl7.ShootGunEvent then
+				pcall(function()
+					tbl7.ShootGunEvent:FireServer(predPos, { hitPart })
+				end)
+			end
+
+			-- 2) Tool LeftClickRemote / M1 Gun Remotes + Activate
+			local lcr = tool:FindFirstChild("LeftClickRemote", true)
+			if lcr then
+				pcall(function()
+					if lcr:IsA("RemoteEvent") then
+						lcr:FireServer(unitDir, 1)
+					elseif lcr:IsA("RemoteFunction") then
+						task.spawn(function()
+							pcall(function()
+								lcr:InvokeServer(unitDir, 1)
+							end)
+						end)
+					end
+				end)
+			end
+
+			pcall(function()
+				tool:Activate()
+			end)
+
+			-- 3) Close/Mid-range RegisterAttack + str2-hashed RegisterHit via fn11/thread
+			local dist = (hitPart.Position - hrp.Position).Magnitude
+			if dist <= 135 and tbl7.RegisterAttack and tbl7.RegisterHit then
+				tbl7.RegisterAttack:FireServer(0)
+				local hitEntries = { { targetModel, hitPart } }
+				local runner = fn11() or thread
+				if runner then
+					coroutine.resume(runner, hitPart, hitEntries)
+				else
+					tbl7.RegisterHit:FireServer(hitPart, hitEntries, nil, str2)
+				end
+			end
+		end)
+		if not okG then
+			warn("[GunFastAttack Error]: " .. tostring(errG))
+		end
+	end
+
 	tbl18.ExecuteBladeHits = function()
 		xpcall(function()
 			local character = localPlayer.Character
@@ -5498,7 +5616,9 @@ local function MorganInitCore2(M)
 			elseif tool and tool.ToolTip ~= "Gun" then
 				tbl23:ExecuteAttack(false)
 			elseif tool and tool.ToolTip == "Gun" then
-				task.wait(0.5)
+				if tbl14["Fast Attack"] or tbl14["Fast Dragon Storm Attack"] or tbl14["Inf Dragon Storm Attack"] then
+					tbl23:ExecuteGunAttack(tool)
+				end
 			end
 		end, function(arg)
 			warn("[ExecuteBladeHits Error]: " .. tostring(arg))
@@ -13963,18 +14083,19 @@ local function MorganMod_WeatherPvP(M)
 		end, 0.1)
 	end)
 
-	-- 4) DRAGON STORM OVERDRIVE (Auto / Fast Attack / Inf Dragon Storm Attack)
+	-- 4) DRAGON STORM OVERDRIVE (Fixed Auto / Fast Attack / Inf Dragonstorm Attack)
 	do
 	local DragonStormSec = T.Combo:AddSection("Dragon Storm Overdrive", true)
 	local dragonStormTargetMode = "Both (All)"
+	local lastDsEquipTick = 0
 
 	local function FindDragonStormTool()
 		local char = localPlayer.Character
 		local bp = localPlayer:FindFirstChild("Backpack")
 		local function matchDS(inst)
 			if not inst or not inst:IsA("Tool") then return false end
-			local ln = string.lower(inst.Name)
-			return string.find(ln, "dragon", 1, true) and string.find(ln, "storm", 1, true)
+			local ln = string.lower(inst.Name):gsub("%s+", "")
+			return string.find(ln, "dragonstorm", 1, true) ~= nil
 		end
 		if char then
 			local held = char:FindFirstChildOfClass("Tool")
@@ -13988,7 +14109,6 @@ local function MorganMod_WeatherPvP(M)
 				if matchDS(ch) then return ch end
 			end
 		end
-		-- Fallback to currently equipped Gun if user doesn't own Dragon Storm in inventory
 		if char then
 			local held = char:FindFirstChildOfClass("Tool")
 			if held and held.ToolTip == "Gun" then return held end
@@ -14011,8 +14131,8 @@ local function MorganMod_WeatherPvP(M)
 			if tbl6.Enemies then
 				for _, mob in ipairs(tbl6.Enemies:GetChildren()) do
 					local hum = mob:FindFirstChildOfClass("Humanoid")
-					local mrp = mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
-					if hum and hum.Health > 0 and mrp then
+					local mrp = mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
+					if hum and hum.Health > 0 and mrp and not mob:FindFirstChildOfClass("ForceField") then
 						local d = (myRoot.Position - mrp.Position).Magnitude
 						if d < bestDist then
 							bestDist = d
@@ -14036,55 +14156,42 @@ local function MorganMod_WeatherPvP(M)
 		if not (char and hrp and hum and hum.Health > 0) then return end
 
 		local dsTool = FindDragonStormTool()
-		if dsTool and dsTool.Parent ~= char then
-			pcall(function() hum:EquipTool(dsTool) end)
+		if not dsTool then return end
+
+		-- Throttle equip calls so holding Dragonstorm never cancels draw animation
+		if dsTool.Parent ~= char then
+			if os.clock() - lastDsEquipTick >= 0.4 then
+				lastDsEquipTick = os.clock()
+				pcall(function() hum:EquipTool(dsTool) end)
+			end
+			return
 		end
 
 		local predPos = GetPredictedPosition(targetPart)
 		SetAim(targetPart)
-		local dir = (predPos - hrp.Position)
-		local unitDir = (dir.Magnitude > 0.001) and dir.Unit or hrp.CFrame.LookVector
 
-		for i = 1, (burstCount or 1) do
-			if tbl7.ShootGunEvent then
-				pcall(function()
-					tbl7.ShootGunEvent:FireServer(predPos, { targetPart })
-				end)
-			end
-			if dsTool then
-				local lcr = dsTool:FindFirstChild("LeftClickRemote", true)
-				if lcr then
-					pcall(function()
-						if lcr:IsA("RemoteEvent") then
-							lcr:FireServer(unitDir, (i % 4) + 1)
-						elseif lcr:IsA("RemoteFunction") then
-							task.spawn(function() pcall(function() lcr:InvokeServer(unitDir, (i % 4) + 1) end) end)
-						end
-					end)
-				end
-			end
-			if tbl7.RegisterAttack and tbl7.RegisterHit then
-				pcall(function()
-					tbl7.RegisterAttack:FireServer(0)
-					tbl7.RegisterHit:FireServer(targetPart, { { targetPart.Parent, targetPart } })
-				end)
+		local shots = math.clamp(tonumber(burstCount) or 1, 1, 2)
+		for _ = 1, shots do
+			tbl23:ExecuteGunAttack(dsTool, targetPart, predPos)
+			if shots > 1 then
+				task.wait(0.065)
 			end
 		end
 	end
 
-	result2:Dropdown(DragonStormSec, "Dragon Storm Target", "Select what Dragon Storm locks onto", false, { "Both (All)", "Players (PvP)", "Mobs & Bosses" }, { "Both (All)" }, function(arg)
+	result2:Dropdown(DragonStormSec, "Dragon Storm Target", "Select what Dragonstorm locks onto", false, { "Both (All)", "Players (PvP)", "Mobs & Bosses" }, { "Both (All)" }, function(arg)
 		dragonStormTargetMode = tostring(arg)
 	end)
 
-	result2:Toggle(DragonStormSec, "Auto Dragon Storm", "Auto equip Dragon Storm, aim & cast Z/X skills", false, function(arg)
+	result2:Toggle(DragonStormSec, "Auto Dragon Storm", "Auto equip Dragonstorm, aim & cast Z/X skills", false, function(arg)
 		tbl16:SetSave("Auto Dragon Storm", arg)
 	end)
 
-	result2:Toggle(DragonStormSec, "Fast Dragon Storm Attack", "Rapid-fire Dragon Storm attacks with auto target lock", false, function(arg)
+	result2:Toggle(DragonStormSec, "Fast Dragon Storm Attack", "Fixed str2-hashed rapid-fire Dragonstorm attack with auto target lock", false, function(arg)
 		tbl16:SetSave("Fast Dragon Storm Attack", arg)
 	end)
 
-	result2:Toggle(DragonStormSec, "Inf Dragon Storm Attack", "Zero-delay multi-burst infinite Dragon Storm barrage", false, function(arg)
+	result2:Toggle(DragonStormSec, "Inf Dragon Storm Attack", "Zero-stall double-burst Dragonstorm barrage (anti-flood tuned)", false, function(arg)
 		tbl16:SetSave("Inf Dragon Storm Attack", arg)
 	end)
 
@@ -14099,15 +14206,15 @@ local function MorganMod_WeatherPvP(M)
 					end
 				end
 			end
-		end, 0.12)
+		end, 0.14)
 
 		tbl18:CreateLoop("Fast Dragon Storm Attack", function()
-			FireDragonStormShot(2)
-		end, 0.05)
+			FireDragonStormShot(1)
+		end, 0.085)
 
 		tbl18:CreateLoop("Inf Dragon Storm Attack", function()
-			FireDragonStormShot(4)
-		end, 0.02)
+			FireDragonStormShot(2)
+		end, 0.065)
 	end)
 	end
 
@@ -14595,7 +14702,7 @@ local function MorganMod_WeatherPvP(M)
 		EnsureComboHUD()
 		pcall(function()
 			for _, g in ipairs(playerGui:GetChildren()) do
-				if g:IsA("ScreenGui") and (g.Name == "MorganHub_TargetHUD" or g.Name == "MorganHub_DPS" or g.Name == "MorganHub_Ledger" or g.Name == "MorganHub_MusicDeck" or g.Name == "MorganHub_BountyHUD" or g.Name == "MorganHub_V4Radar") then
+				if g:IsA("ScreenGui") and (g.Name == "MorganHub_TargetHUD" or g.Name == "MorganHub_DPS" or g.Name == "MorganHub_Ledger" or g.Name == "MorganHub_MusicDeck" or g.Name == "MorganHub_BountyHUD" or g.Name == "MorganHub_V4Radar" or g.Name == "MorganHub_DungeonHUD") then
 					g.Enabled = comboHudVisible
 				end
 			end
@@ -14900,7 +15007,7 @@ local function MorganMod_TradeVisual(M)
 		MorganLoadout.WeaponType = tostring(v)
 	end)
 
-	result2:Dropdown(Loadout, "Gun", "Select a gun for the UI loadout", false, { "Select Gun", "Dragon Storm", "Kabucha", "Soul Guitar", "Serpent Bow", "Skull Guitar" }, { "Select Gun" }, function(v)
+	result2:Dropdown(Loadout, "Gun", "Select a gun for the UI loadout", false, { "Select Gun", "Dragonstorm", "Kabucha", "Soul Guitar", "Serpent Bow", "Skull Guitar" }, { "Select Gun" }, function(v)
 		MorganLoadout.Gun = tostring(v)
 	end)
 	result2:Dropdown(Loadout, "Sword", "Select a sword for the UI loadout", false, { "Select Sword", "Kitsune", "Yama", "Tushita", "Cursed Dual Katana", "True Triple Katana", "Dragonheart" }, { "Select Sword" }, function(v)
@@ -19119,7 +19226,7 @@ end
 
 local function MorganMod_GitHubUpdater(M)
 	local v9, result2, T, tbl4, tbl5, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl18
-	local MORGAN_HUB_VERSION = "v3.9.0"
+	local MORGAN_HUB_VERSION = "v4.2.0"
 	local trackedRepo = "itsmetiodev/MorganHub"
 	local trackedBranch = "main"
 	local trackedFile = "MorganHub.lua"
@@ -20081,6 +20188,422 @@ local function MorganMod_25TabElite(M)
 	end)
 end
 
+local function MorganMod_Dungeons(M)
+	local v9, result2, T, tbl4, tbl5, tbl6, tbl7, tbl14, tbl16, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl6, M.tbl7, M.tbl14, M.tbl16, M.tbl18
+	local Players = tbl5.Players
+	local Workspace = tbl5.Workspace
+	local UIS = tbl5.UserInputService
+	local localPlayer = Players.LocalPlayer
+	local playerGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+
+	local dungeonDifficulty = "Normal"
+	local dungeonHoverY = 20
+	local dungeonHudEnabled = false
+	local autoCardPickOn = true
+	local autoDodgeHazardOn = true
+	local autoLootChestOn = true
+	local autoReenterOn = false
+	local dungeonSkills = { "Z", "X", "C", "V" }
+	local dungeonClears = 0
+	local lastCardClickTick = 0
+	local lastPortalTick = 0
+	local lastRoomClearedTick = 0
+
+	local dngGui, dngFrame, dngRoomLbl, dngMobLbl, dngClearLbl
+
+	local function makeDraggable(frame)
+		if not frame then return end
+		local dragging = false
+		local dragInput, dragStart, startPos
+		frame.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = frame.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
+					end
+				end)
+			end
+		end)
+		frame.InputChanged:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+				dragInput = input
+			end
+		end)
+		UIS.InputChanged:Connect(function(input)
+			if input == dragInput and dragging and dragStart and startPos then
+				local delta = input.Position - dragStart
+				frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+			end
+		end)
+	end
+
+	local function EnsureDungeonHUD()
+		if not playerGui then return end
+		if dngGui and dngGui.Parent then
+			dngGui.Enabled = dungeonHudEnabled
+			return
+		end
+		local sg = Instance.new("ScreenGui")
+		sg.Name = "MorganHub_DungeonHUD"
+		sg.ResetOnSpawn = false
+		sg.DisplayOrder = 93
+		sg.Enabled = dungeonHudEnabled
+		sg.Parent = playerGui
+		dngGui = sg
+
+		local fr = Instance.new("Frame")
+		fr.Size = UDim2.fromOffset(238, 92)
+		fr.Position = UDim2.new(0, 16, 0.5, 80)
+		fr.BackgroundColor3 = Color3.fromRGB(16, 10, 30)
+		fr.BackgroundTransparency = 0.08
+		fr.BorderSizePixel = 0
+		fr.Parent = sg
+		dngFrame = fr
+		makeDraggable(fr)
+		Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 12)
+		local st = Instance.new("UIStroke", fr)
+		st.Color = Color3.fromRGB(168, 85, 247)
+		st.Transparency = 0.25
+		st.Thickness = 1.4
+
+		local title = Instance.new("TextLabel", fr)
+		title.Size = UDim2.new(1, -18, 0, 18)
+		title.Position = UDim2.fromOffset(10, 6)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBold
+		title.TextSize = 11
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextColor3 = Color3.fromRGB(216, 180, 254)
+		title.Text = "DUNGEONS TRACKER HUD"
+
+		dngRoomLbl = Instance.new("TextLabel", fr)
+		dngRoomLbl.Size = UDim2.new(1, -18, 0, 16)
+		dngRoomLbl.Position = UDim2.fromOffset(10, 26)
+		dngRoomLbl.BackgroundTransparency = 1
+		dngRoomLbl.Font = Enum.Font.Code
+		dngRoomLbl.TextSize = 11
+		dngRoomLbl.TextXAlignment = Enum.TextXAlignment.Left
+		dngRoomLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
+		dngRoomLbl.Text = "Mode: " .. dungeonDifficulty
+
+		dngMobLbl = Instance.new("TextLabel", fr)
+		dngMobLbl.Size = UDim2.new(1, -18, 0, 16)
+		dngMobLbl.Position = UDim2.fromOffset(10, 44)
+		dngMobLbl.BackgroundTransparency = 1
+		dngMobLbl.Font = Enum.Font.Code
+		dngMobLbl.TextSize = 11
+		dngMobLbl.TextXAlignment = Enum.TextXAlignment.Left
+		dngMobLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
+		dngMobLbl.Text = "Enemies: 0 • Boss: None"
+
+		dngClearLbl = Instance.new("TextLabel", fr)
+		dngClearLbl.Size = UDim2.new(1, -18, 0, 18)
+		dngClearLbl.Position = UDim2.fromOffset(10, 64)
+		dngClearLbl.BackgroundTransparency = 1
+		dngClearLbl.Font = Enum.Font.GothamBold
+		dngClearLbl.TextSize = 11
+		dngClearLbl.TextXAlignment = Enum.TextXAlignment.Left
+		dngClearLbl.TextColor3 = Color3.fromRGB(110, 231, 183)
+		dngClearLbl.Text = "Clears: 0 • Card Auto: ON"
+	end
+
+	local function getDungeonEnemies()
+		local list = {}
+		local bossMob = nil
+		local bestHp = -1
+		local folder = tbl6.Enemies or Workspace:FindFirstChild("Enemies")
+		if not folder then return list, nil end
+		for _, mob in ipairs(folder:GetChildren()) do
+			local hum = mob:FindFirstChildOfClass("Humanoid")
+			local hrp = mob:FindFirstChild("HumanoidRootPart") or mob.PrimaryPart
+			if hum and hum.Health > 0 and hrp then
+				table.insert(list, mob)
+				local ln = string.lower(mob.Name)
+				local isBoss = ln:find("boss") or ln:find("warden") or ln:find("king") or ln:find("dragon") or hum.MaxHealth >= 25000
+				if (isBoss and hum.MaxHealth > bestHp) or (not bossMob and hum.MaxHealth > bestHp) then
+					if isBoss then
+						bestHp = hum.MaxHealth
+						bossMob = mob
+					end
+				end
+			end
+		end
+		return list, bossMob
+	end
+
+	local function findDungeonObjectByKeywords(keywords, requireBasePart)
+		local bestObj = nil
+		local bestDist = math.huge
+		local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+		local roots = { Workspace:FindFirstChild("Map"), Workspace }
+		for _, container in ipairs(roots) do
+			if container then
+				for _, desc in ipairs(container:GetDescendants()) do
+					if (not requireBasePart or desc:IsA("BasePart")) then
+						local ln = string.lower(desc.Name)
+						for _, kw in ipairs(keywords) do
+							if ln:find(kw, 1, true) then
+								local pos = desc:IsA("BasePart") and desc.Position or (desc:IsA("Model") and desc:GetPivot().Position)
+								if pos and myRoot then
+									local d = (pos - myRoot.Position).Magnitude
+									if d < bestDist then
+										bestDist = d
+										bestObj = desc
+									end
+								elseif not bestObj then
+									bestObj = desc
+								end
+								break
+							end
+						end
+					end
+				end
+				if bestObj then break end
+			end
+		end
+		return bestObj, bestDist
+	end
+
+	local function findNearbyHazardOffset(myPos)
+		if not autoDodgeHazardOn or not myPos then return 0 end
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if desc:IsA("BasePart") and desc.Parent ~= localPlayer.Character then
+				local ln = string.lower(desc.Name)
+				if (ln:find("aoe") or ln:find("hazard") or ln:find("telegraph") or ln:find("lava") or ln:find("laser") or ln:find("warning") or ln:find("spike")) then
+					local d = (desc.Position - myPos).Magnitude
+					if d <= math.max(16, (desc.Size.X + desc.Size.Z) * 0.35) then
+						return 18
+					end
+				end
+			end
+		end
+		return 0
+	end
+
+	local function tryPickBestDungeonCard()
+		if not autoCardPickOn or not playerGui then return false end
+		if os.clock() - lastCardClickTick < 1.0 then return false end
+		local priorityWords = { "damage", "attack", "crit", "lifesteal", "leech", "speed", "cooldown", "defense", "health" }
+		local bestBtn = nil
+		local bestRank = 999
+		for _, gui in ipairs(playerGui:GetChildren()) do
+			if gui:IsA("ScreenGui") and gui.Enabled and not gui.Name:find("^MorganHub") then
+				local gn = string.lower(gui.Name)
+				if gn:find("dungeon") or gn:find("card") or gn:find("upgrade") or gn:find("perk") or gn:find("buff") then
+					for _, desc in ipairs(gui:GetDescendants()) do
+						if (desc:IsA("TextButton") or desc:IsA("ImageButton")) and desc.Visible then
+							local txt = ""
+							if desc:IsA("TextButton") then txt = txt .. " " .. string.lower(desc.Text) end
+							for _, lbl in ipairs(desc:GetDescendants()) do
+								if lbl:IsA("TextLabel") then txt = txt .. " " .. string.lower(lbl.Text) end
+							end
+							for rank, kw in ipairs(priorityWords) do
+								if txt:find(kw, 1, true) and rank < bestRank then
+									bestRank = rank
+									bestBtn = desc
+									break
+								end
+							end
+							if not bestBtn and (txt:find("select") or txt:find("choose") or txt:find("pick") or txt:find("upgrade")) then
+								bestBtn = desc
+							end
+						end
+					end
+				end
+			end
+		end
+		if bestBtn then
+			lastCardClickTick = os.clock()
+			pcall(function()
+				if type(firesignal) == "function" then
+					firesignal(bestBtn.MouseButton1Click)
+					firesignal(bestBtn.Activated)
+				else
+					for _, conn in ipairs(getconnections and getconnections(bestBtn.MouseButton1Click) or {}) do
+						conn:Fire()
+					end
+				end
+			end)
+			return true
+		end
+		return false
+	end
+
+	local function collectDungeonLootAndChests()
+		if not autoLootChestOn then return end
+		local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if not myRoot then return end
+		for _, desc in ipairs(Workspace:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				local ln = string.lower(desc.Name)
+				if (ln:find("chest") or ln:find("relic") or ln:find("reward") or ln:find("orb")) and (desc:FindFirstChildOfClass("TouchTransmitter") or ln:find("dungeon")) then
+					if (desc.Position - myRoot.Position).Magnitude <= 350 then
+						pcall(function()
+							if type(firetouchinterest) == "function" then
+								firetouchinterest(myRoot, desc, 0)
+								task.wait()
+								firetouchinterest(myRoot, desc, 1)
+							else
+								myRoot.CFrame = desc.CFrame + Vector3.new(0, 3, 0)
+							end
+						end)
+					end
+				end
+			end
+		end
+	end
+
+	local DungeonSec = T.Dungeons:AddSection("Dungeons Automation Suite [M101-M110]", true)
+	local dungeonStatusPara = DungeonSec:AddParagraph({
+		Title = "Dungeons Auto Clear Ready",
+		Content = "Full wave gather & hover farm, boss burst, AoE hazard dodge, automatic perk/card selector, and auto re-enter.",
+	})
+
+	result2:Toggle(DungeonSec, "[M101] Auto Farm Dungeons (Full Wave & Room Clear)", "Automatically clear waves, defeat Dungeon bosses & progress through rooms", false, function(arg)
+		tbl16:SetSave("Auto Farm Dungeons", arg)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(DungeonSec, "[M102] Auto Gather Mobs & Hover Above", "Bring Dungeon enemies tightly together & hover safely above reach", true, function(arg)
+		tbl14["Dungeon Gather & Hover"] = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M103] Auto Focus Dungeon Boss + Skills", "Lock onto Dungeon Bosses/Wardens & cast selected skills automatically", true, function(arg)
+		tbl14["Dungeon Boss Focus"] = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M104] Auto Dodge Red AoE & Hazards", "Automatically lift / evade glowing AoE telegraphs, lava & traps", true, function(arg)
+		autoDodgeHazardOn = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M105] Auto Pick Best Dungeon Card / Buff", "Auto-select Damage > Crit > Lifesteal > Speed cards when wave clears", true, function(arg)
+		autoCardPickOn = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M106] Auto Collect Dungeon Chests & Drops", "Grab spawned Dungeon chests, orbs & reward drops between waves", true, function(arg)
+		autoLootChestOn = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M107] Auto Re-Enter / Replay Dungeon", "Automatically fire Replay / Next Dungeon prompt after victory", false, function(arg)
+		autoReenterOn = (arg == true)
+	end)
+
+	result2:Toggle(DungeonSec, "[M108] Live Dungeon Wave & Room HUD", "Show draggable overlay with active wave, mob count & session clears", false, function(arg)
+		dungeonHudEnabled = (arg == true)
+		EnsureDungeonHUD()
+	end)
+
+	result2:Dropdown(DungeonSec, "[M109] Dungeon Difficulty", "Choose target Dungeon tier when auto-entering", false, { "Normal", "Hard", "Nightmare", "Solo Auto" }, { "Normal" }, function(arg)
+		dungeonDifficulty = tostring(arg)
+	end)
+
+	result2:Dropdown(DungeonSec, "Dungeon Combat Skills", "Skills cast automatically inside Dungeons", true, { "Z", "X", "C", "V", "F" }, { "Z", "X", "C", "V" }, function(arg)
+		if type(arg) == "table" and #arg > 0 then
+			dungeonSkills = arg
+		end
+	end)
+
+	result2:Slider(DungeonSec, "Dungeon Hover Height (Studs)", "Vertical offset above Dungeon enemies", 10, 35, 20, function(arg)
+		dungeonHoverY = tonumber(arg) or 20
+	end)
+
+	result2:Button(DungeonSec, "[M110] Snap to Dungeon Portal / Next Room Door", "Locate & move to nearest Dungeon Entrance Portal or Exit Gate", function()
+		local portal, dist = findDungeonObjectByKeywords({ "dungeonportal", "nextroom", "exitdoor", "dungeonentrance", "portal" }, true)
+		local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+		if portal and myRoot then
+			local targetCF = portal:IsA("BasePart") and portal.CFrame or portal:GetPivot()
+			tbl18:ExecuteTween(targetCF + Vector3.new(0, 4, 0))
+			v9:SetNotification({ "Morgan Dungeons", "Portal Found", string.format("Moving to %s (%dm)", portal.Name, math.floor(dist or 0)), 4, 0.5 })
+		else
+			pcall(function()
+				if tbl7.CommF_ then
+					tbl7.CommF_:InvokeServer("Dungeon", "Enter", dungeonDifficulty)
+				end
+			end)
+			v9:SetNotification({ "Morgan Dungeons", "Dungeon Portal", "No physical portal nearby — triggered CommF Dungeon check.", 4, 0.5 })
+		end
+	end)
+
+	tbl14["Dungeon Gather & Hover"] = true
+	tbl14["Dungeon Boss Focus"] = true
+
+	tbl4.__spawn(function()
+		tbl18:CreateLoop("Auto Farm Dungeons", function()
+			local char = localPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not (char and hrp and hum and hum.Health > 0) then return end
+
+			if tryPickBestDungeonCard() then
+				task.wait(0.25)
+				return
+			end
+
+			local mobs, bossMob = getDungeonEnemies()
+			local targetMob = (tbl14["Dungeon Boss Focus"] and bossMob) or mobs[1]
+
+			if targetMob then
+				lastRoomClearedTick = 0
+				local tRoot = targetMob:FindFirstChild("HumanoidRootPart") or targetMob.PrimaryPart
+				if tRoot then
+					tbl18:ActivateHaki()
+					tbl18:EquipSelectedTool()
+					if tbl14["Dungeon Gather & Hover"] and tbl18.BringEnemyToPosition then
+						for _, m in ipairs(mobs) do
+							pcall(function() tbl18:BringEnemyToPosition(m, tRoot.CFrame) end)
+						end
+					end
+					local dodgeBoost = findNearbyHazardOffset(hrp.Position)
+					local hoverPos = tRoot.CFrame * CFrame.new(0, dungeonHoverY + dodgeBoost, 0)
+					tbl18:ExecuteTween(hoverPos)
+					if (hrp.Position - tRoot.Position).Magnitude <= 65 then
+						tbl18:ExecuteBladeHits()
+						for _, k in ipairs(dungeonSkills) do
+							if tbl18:IsSkillAvailable(k) then
+								tbl18:SendKeyPress(k)
+							end
+						end
+					end
+				end
+			else
+				collectDungeonLootAndChests()
+				if lastRoomClearedTick == 0 then
+					lastRoomClearedTick = os.clock()
+				elseif os.clock() - lastRoomClearedTick >= 2.2 then
+					lastRoomClearedTick = os.clock()
+					local nextObj = findDungeonObjectByKeywords({ "nextdoor", "nextroom", "exitgate", "dungeonportal", "continue" }, true)
+					if nextObj and os.clock() - lastPortalTick >= 3 then
+						lastPortalTick = os.clock()
+						local cf = nextObj:IsA("BasePart") and nextObj.CFrame or nextObj:GetPivot()
+						tbl18:ExecuteTween(cf + Vector3.new(0, 3, 0))
+					elseif autoReenterOn and os.clock() - lastPortalTick >= 4 then
+						lastPortalTick = os.clock()
+						dungeonClears = dungeonClears + 1
+						pcall(function()
+							if tbl7.CommF_ then
+								tbl7.CommF_:InvokeServer("Dungeon", "Start", dungeonDifficulty)
+							end
+						end)
+					end
+				end
+			end
+
+			if dungeonHudEnabled and dngMobLbl then
+				dngRoomLbl.Text = "Mode: " .. dungeonDifficulty .. " • Hover +" .. tostring(dungeonHoverY)
+				dngMobLbl.Text = string.format("Enemies: %d • Boss: %s", #mobs, bossMob and bossMob.Name or "None")
+				dngClearLbl.Text = string.format("Clears: %d • Card Auto: %s", dungeonClears, autoCardPickOn and "ON" or "OFF")
+				dungeonStatusPara:Set({
+					Title = #mobs > 0 and ("Active Wave (" .. tostring(#mobs) .. " Mobs)") or "Room Clear / Scanning",
+					Content = dngMobLbl.Text .. " | " .. dngClearLbl.Text,
+				})
+			end
+		end, 0.1)
+	end)
+end
+
 local M = {}
 task.spawn(function()
 	local bootOk, bootErr = xpcall(function()
@@ -20117,11 +20640,12 @@ task.spawn(function()
 	runMod("Modules M51-M80", MorganMod_Modules51to80)
 	runMod("GitHub Live Updater", MorganMod_GitHubUpdater)
 	runMod("25-Tab Elite Suite [M81-M100]", MorganMod_25TabElite)
+	runMod("Dungeons Suite [M101-M110]", MorganMod_Dungeons)
 	if #modWarnings > 0 then
 		MorganShowNotice("Morgan Hub Partial Warning (" .. tostring(#modWarnings) .. "):\n" .. tostring(modWarnings[1]))
 	else
 		pcall(function()
-			print("[Morgan Hub • Made by itsmetiodev] All 25 Tabs & 100 Modules Ready")
+			print("[Morgan Hub • Made by itsmetiodev] All 26 Tabs & 110 Modules Ready")
 		end)
 	end
 end)
