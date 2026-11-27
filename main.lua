@@ -446,7 +446,7 @@ local function MorganCreateFallbackLib()
 		updateBtn.Position = UDim2.new(1, -228, 0.5, 0)
 		updateBtn.Size = UDim2.fromOffset(108, 26)
 		updateBtn.BackgroundColor3 = Color3.fromRGB(28, 17, 52)
-		updateBtn.Text = "v4.2 • GitHub"
+		updateBtn.Text = "v4.3 • GitHub"
 		updateBtn.TextColor3 = Color3.fromRGB(224, 210, 255)
 		updateBtn.TextSize = 10
 		updateBtn.Font = Enum.Font.GothamBold
@@ -475,7 +475,7 @@ local function MorganCreateFallbackLib()
 		end)
 		function lib._SetUpdateBadge(badgeText, isNew)
 			pcall(function()
-				updateBtn.Text = tostring(badgeText or "v4.2 • GitHub")
+				updateBtn.Text = tostring(badgeText or "v4.3 • GitHub")
 				if isNew then
 					TweenService:Create(updateBtn, TweenInfo.new(0.22), {
 						BackgroundColor3 = Color3.fromRGB(16, 78, 56),
@@ -1235,6 +1235,10 @@ local function MorganCreateFallbackLib()
 			["Discord Webhook"] = { tag = "DC" },
 			["Mod Profiles"] = { tag = "PR" },
 			["Dungeons"] = { tag = "DG" },
+			["Secret Quests"] = { tag = "SQ" },
+			["Boat & Anchor"] = { tag = "BA" },
+			["Mastery & Bones"] = { tag = "MF" },
+			["Server & Hop"] = { tag = "SV" },
 		}
 
 		do
@@ -2551,6 +2555,10 @@ local function MorganBootUI(M)
 			{ "DiscordSync", "Discord Webhook", "10734910680" },
 			{ "Presets", "Mod Profiles", "10734950309" },
 			{ "Dungeons", "Dungeons", "10723407389" },
+			{ "SecretQuests", "Secret Quests", "10734923549" },
+			{ "SeaMastery", "Boat & Anchor", "16175025368" },
+			{ "MasteryFarm", "Mastery & Bones", "10723407389" },
+			{ "ServerTools", "Server & Hop", "10734910680" },
 		}
 		for _, spec in ipairs(tabSpecs) do
 			local created = v10:CreateTab({ Name = spec[2], Icon = "rbxassetid://" .. spec[3] })
@@ -2708,7 +2716,7 @@ local function MorganInitCore1(M)
 
 	-- Cleanup any stale UI / intro objects from previous runs
 	pcall(function()
-		for _, oldName in ipairs({ "MorganHub_Background", "MorganHub_Decor", "MorganHub_IntroOverlay", "MorganHub_Crosshair", "MorganHub_FPS", "MorganHub_TargetHUD", "MorganHub_MiniHUD", "MorganHub_DPS", "MorganHub_Ambush", "MorganHub_Ledger", "MorganHub_MusicDeck", "MorganHub_SpawnBanner", "MorganHub_ComboHUD", "MorganHub_BountyHUD", "MorganHub_V4Radar", "MorganHub_DungeonHUD" }) do
+		for _, oldName in ipairs({ "MorganHub_Background", "MorganHub_Decor", "MorganHub_IntroOverlay", "MorganHub_Crosshair", "MorganHub_FPS", "MorganHub_TargetHUD", "MorganHub_MiniHUD", "MorganHub_DPS", "MorganHub_Ambush", "MorganHub_Ledger", "MorganHub_MusicDeck", "MorganHub_SpawnBanner", "MorganHub_ComboHUD", "MorganHub_BountyHUD", "MorganHub_V4Radar", "MorganHub_DungeonHUD", "MorganHub_SeaHUD" }) do
 			local oldGui = playerGui and playerGui:FindFirstChild(oldName)
 			if oldGui then
 				oldGui:Destroy()
@@ -4100,6 +4108,38 @@ local function MorganInitCore1(M)
 	end
 
 	local activeBoatTween = nil
+	local activeBoatModel = nil
+	local lastDrivenBoat = nil
+	local boatAnchoredFlag = false
+
+	tbl18.AllBoatList = {
+		"PirateBrigade",
+		"PirateGrandBrigade",
+		"Beast Hunter",
+		"MarineBrigade",
+		"MarineGrandBrigade",
+		"PirateSloop",
+		"MarineSloop",
+		"Dinghy",
+		"Swan Boat",
+		"Guardian",
+		"Enforcer",
+		"Lantern",
+		"Flower Ship",
+		"Ace",
+		"Striker",
+		"Holiday Sleigh",
+	}
+
+	local BOAT_BUY_ALIASES = {
+		["PirateSloop"] = { "PirateBasic", "PirateSloop" },
+		["MarineSloop"] = { "MarineBasic", "MarineSloop" },
+		["Beast Hunter"] = { "Beast Hunter", "BeastHunter" },
+		["Swan Boat"] = { "Swan Boat", "SwanBoat" },
+		["Flower Ship"] = { "Flower Ship", "FlowerShip" },
+		["Holiday Sleigh"] = { "Holiday Sleigh", "HolidaySleigh" },
+	}
+
 	tbl18.GetSeaIndex = function()
 		if tbl8[3] then return 3 end
 		if tbl8[2] then return 2 end
@@ -4128,21 +4168,109 @@ local function MorganInitCore1(M)
 		return tbl9.BoatShop[seaIdx] or tbl9.BoatShop[3] or tbl9.BoatShop[2]
 	end
 
+	tbl18.UnanchorBoat = function(arg, boat)
+		local targetBoat = boat or activeBoatModel or lastDrivenBoat or tbl18:GetPlayerBoat()
+		if not targetBoat then return end
+		boatAnchoredFlag = false
+		pcall(function()
+			for _, desc in ipairs(targetBoat:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.Anchored = false
+					desc.AssemblyLinearVelocity = Vector3.zero
+					desc.AssemblyAngularVelocity = Vector3.zero
+				end
+			end
+		end)
+	end
+
+	tbl18.StopBoatTween = function(arg, boat, keepAnchor)
+		if activeBoatTween then
+			pcall(function() activeBoatTween:Cancel() end)
+			activeBoatTween = nil
+		end
+		local targetBoat = boat or activeBoatModel or lastDrivenBoat
+		if not targetBoat then return end
+		local primaryPart = targetBoat.PrimaryPart or targetBoat:FindFirstChild("VehicleSeat") or targetBoat:FindFirstChildWhichIsA("BasePart")
+		local shouldAnchor = (keepAnchor == true) or (keepAnchor == nil and tbl14["Auto Stop & Anchor Boat"] ~= false)
+		pcall(function()
+			local seat = targetBoat:FindFirstChild("VehicleSeat")
+			if seat and seat:IsA("VehicleSeat") then
+				seat.Throttle = 0
+				seat.ThrottleFloat = 0
+				seat.Steer = 0
+				seat.SteerFloat = 0
+			end
+			for _, desc in ipairs(targetBoat:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.AssemblyLinearVelocity = Vector3.zero
+					desc.AssemblyAngularVelocity = Vector3.zero
+				end
+				if desc:IsA("BodyVelocity") and desc.Name == "DragonClan_Boat_BodyVelocity" then
+					desc.Velocity = Vector3.zero
+				end
+			end
+			if primaryPart then
+				if shouldAnchor then
+					primaryPart.Anchored = true
+					boatAnchoredFlag = true
+				end
+			end
+		end)
+	end
+
+	tbl4.__spawn(function()
+		local wasSittingInBoat = false
+		while not v9.Unloaded do
+			pcall(function()
+				local char = localPlayer and localPlayer.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				local seatPart = hum and hum.SeatPart
+				local boatsFolder = tbl5.Workspace and tbl5.Workspace:FindFirstChild("Boats")
+				local inBoatNow = false
+				if hum and hum.Sit and seatPart then
+					if (boatsFolder and seatPart:IsDescendantOf(boatsFolder)) or (seatPart.Parent and seatPart.Name == "VehicleSeat") then
+						inBoatNow = true
+						lastDrivenBoat = seatPart.Parent
+						if boatAnchoredFlag then
+							tbl18:UnanchorBoat(lastDrivenBoat)
+						end
+					end
+				end
+				if wasSittingInBoat and not inBoatNow then
+					if activeBoatTween or activeBoatModel or lastDrivenBoat then
+						tbl18:StopBoatTween(lastDrivenBoat or activeBoatModel, tbl14["Auto Stop & Anchor Boat"] ~= false)
+					end
+				end
+				wasSittingInBoat = inBoatNow
+			end)
+			task.wait(0.08)
+		end
+	end)
+
 	tbl18.BuySeaBoatAtDealer = function(arg, boatName)
 		local targetCF = tbl18:GetBoatShopCFrame()
 		if not targetCF then return end
 		local desired = tostring(boatName or tbl14["Select Buy Boat"] or "PirateBrigade")
 		if localPlayer:DistanceFromCharacter(targetCF.Position) <= 18 and localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid") and localPlayer.Character:FindFirstChildOfClass("Humanoid").Health > 0 then
-			tbl18:FireRemote("BuyBoat", desired)
-			task.wait(0.45)
-			if not tbl18:GetPlayerBoat() then
-				tbl18:FireRemote("BuyBoat", "PirateBrigade")
-				task.wait(0.35)
-				if not tbl18:GetPlayerBoat() then
-					tbl18:FireRemote("BuyBoat", "PirateBasic")
+			local candidates = {}
+			if BOAT_BUY_ALIASES[desired] then
+				for _, alias in ipairs(BOAT_BUY_ALIASES[desired]) do
+					table.insert(candidates, alias)
+				end
+			else
+				table.insert(candidates, desired)
+			end
+			for _, fallback in ipairs({ "PirateBrigade", "MarineBrigade", "PirateGrandBrigade", "PirateBasic", "MarineBasic", "Dinghy" }) do
+				table.insert(candidates, fallback)
+			end
+			for _, candidate in ipairs(candidates) do
+				tbl18:FireRemote("BuyBoat", candidate)
+				task.wait(0.38)
+				if tbl18:GetPlayerBoat() then
+					break
 				end
 			end
-			task.wait(0.6)
+			task.wait(0.35)
 		else
 			tbl18:ExecuteTween(targetCF)
 		end
@@ -4172,29 +4300,73 @@ local function MorganInitCore1(M)
 		if not (boat and targetCF) then
 			return
 		end
+		local char = localPlayer and localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if tbl14["Require Seated To Sail"] ~= false then
+			local seatPart = hum and hum.SeatPart
+			local sittingOnBoat = hum and hum.Sit and (not seatPart or seatPart:IsDescendantOf(boat))
+			if not sittingOnBoat then
+				tbl18:StopBoatTween(boat, tbl14["Auto Stop & Anchor Boat"] ~= false)
+				return
+			end
+		end
+
 		local primaryPart = boat.PrimaryPart or boat:FindFirstChild("VehicleSeat") or boat:FindFirstChildWhichIsA("BasePart")
 		if not primaryPart then
 			return
 		end
 
-		if not primaryPart:FindFirstChild("DragonClan_Boat_BodyVelocity") then
-			local bodyVelocity = Instance.new("BodyVelocity")
-			bodyVelocity.Name = "DragonClan_Boat_BodyVelocity"
-			bodyVelocity.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
-			bodyVelocity.Velocity = Vector3.zero
-			bodyVelocity.Parent = primaryPart
+		activeBoatModel = boat
+		lastDrivenBoat = boat
+		tbl18:UnanchorBoat(boat)
+
+		local bv = primaryPart:FindFirstChild("DragonClan_Boat_BodyVelocity")
+		if not bv then
+			bv = Instance.new("BodyVelocity")
+			bv.Name = "DragonClan_Boat_BodyVelocity"
+			bv.MaxForce = Vector3.new(9e6, 9e6, 9e6)
+			bv.Velocity = Vector3.zero
+			bv.Parent = primaryPart
+		else
+			bv.Velocity = Vector3.zero
 		end
 
-		local speed = tonumber(speedOverride) or tonumber(tbl14["Sea Boat Speed"]) or 290
-		local dist = (primaryPart.Position - targetCF.Position).Magnitude
-		if dist < 4 then return end
+		local rawSpeed = tonumber(speedOverride) or tonumber(tbl14["Sea Boat Speed"]) or 215
+		local safeCap = (tbl14["Anti Speed Limit Boat"] ~= false) and 255 or 360
+		local speed = math.clamp(rawSpeed, 90, safeCap)
+
+		local startPos = primaryPart.Position
+		local delta = targetCF.Position - startPos
+		local dist = delta.Magnitude
+		if dist < 8 then
+			tbl18:StopBoatTween(boat, false)
+			return
+		end
+
+		-- Step horizon (max 750 studs per hop) prevents uncancelled -50,000 slingshots & avoids anti-speed-limit rubberbanding
+		local maxStep = (tbl14["Anti Speed Limit Boat"] ~= false) and 550 or 950
+		local destPos = targetCF.Position
+		if dist > maxStep then
+			destPos = startPos + delta.Unit * maxStep
+		end
+		local mapFolder = tbl5.Workspace:FindFirstChild("Map")
+		local waterPlane = mapFolder and mapFolder:FindFirstChild("WaterBase-Plane")
+		local waterY = (waterPlane and waterPlane.Position.Y) or 0
+		local clampedY = math.clamp(destPos.Y, waterY + 2, waterY + 32)
+		local finalDest = Vector3.new(destPos.X, clampedY, destPos.Z)
+		local stepDist = (finalDest - startPos).Magnitude
+		if stepDist < 4 then return end
+		local stepCF = CFrame.lookAt(finalDest, Vector3.new(targetCF.Position.X, clampedY, targetCF.Position.Z))
+
 		if activeBoatTween then
 			pcall(function() activeBoatTween:Cancel() end)
+			activeBoatTween = nil
 		end
+		local duration = math.max(0.18, stepDist / math.max(80, speed))
 		local tween = tbl5.TweenService:Create(
 			primaryPart,
-			TweenInfo.new(math.max(0.12, dist / math.max(80, speed)), Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
-			{ CFrame = targetCF }
+			TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
+			{ CFrame = stepCF }
 		)
 		activeBoatTween = tween
 		pcall(function()
@@ -5626,6 +5798,12 @@ local function MorganInitCore2(M)
 		end)
 	end
 
+	tbl18.ExecuteGunAttack = function(arg, customPredPos, customTargetPart)
+		local character = localPlayer and localPlayer.Character
+		local tool = character and character:FindFirstChildOfClass("Tool")
+		tbl23:ExecuteGunAttack(tool, customTargetPart, customPredPos)
+	end
+
 	tbl18.InteractWithMirror = function()
 		local character = localPlayer and localPlayer.Character
 		character = character and character:FindFirstChild("HumanoidRootPart")
@@ -6599,23 +6777,57 @@ local function MorganInitCore2(M)
 	tbl18.GetPlayerBoat = function()
 		local boatsFolder = tbl5.Workspace:FindFirstChild("Boats")
 		if not boatsFolder then return nil end
-		for _, child in pairs(boatsFolder:GetChildren()) do
-			if child:IsA("Model") then
-				local owner = child:FindFirstChild("Owner")
-				local ownerAttr = child:GetAttribute("Owner")
-				local humanoid = child:FindFirstChild("Humanoid") or child:FindFirstChild("Health")
-				local isOwner = false
-				if owner then
-					isOwner = (owner.Value == localPlayer)
-						or (tostring(owner.Value) == localPlayer.Name)
-						or (tostring(owner.Value) == localPlayer.DisplayName)
-				elseif ownerAttr ~= nil then
-					isOwner = (tostring(ownerAttr) == localPlayer.Name)
-				end
-				if isOwner and (not humanoid or (tonumber(humanoid.Value) or 1) > 0) then
-					return child
+
+		local char = localPlayer and localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Sit and hum.SeatPart and hum.SeatPart:IsDescendantOf(boatsFolder) then
+			local satBoat = hum.SeatPart.Parent
+			if satBoat and satBoat:IsA("Model") then
+				lastDrivenBoat = satBoat
+				return satBoat
+			end
+		end
+
+		local function isBoatAlive(b)
+			if not (b and b.Parent and b:IsA("Model")) then return false end
+			local humanoid = b:FindFirstChild("Humanoid") or b:FindFirstChild("Health")
+			if humanoid and (tonumber(humanoid.Value) or 1) <= 0 then return false end
+			return (b.PrimaryPart ~= nil) or (b:FindFirstChild("VehicleSeat") ~= nil) or (b:FindFirstChildWhichIsA("BasePart") ~= nil)
+		end
+
+		local function isOwnedByLocalPlayer(b)
+			local owner = b:FindFirstChild("Owner") or b:FindFirstChild("BoatOwner") or b:FindFirstChild("Creator")
+			if owner then
+				local val = owner:IsA("ObjectValue") and owner.Value or owner.Value
+				if val == localPlayer or tostring(val) == localPlayer.Name or tostring(val) == localPlayer.DisplayName or tostring(val) == tostring(localPlayer.UserId) then
+					return true
 				end
 			end
+			for _, attrName in ipairs({ "Owner", "BoatOwner", "Creator", "OwnerId", "UserId" }) do
+				local attrVal = b:GetAttribute(attrName)
+				if attrVal ~= nil then
+					local s = tostring(attrVal)
+					if s == localPlayer.Name or s == localPlayer.DisplayName or s == tostring(localPlayer.UserId) then
+						return true
+					end
+				end
+			end
+			local seat = b:FindFirstChild("VehicleSeat")
+			if seat and seat:IsA("VehicleSeat") and seat.Occupant and char and seat.Occupant:IsDescendantOf(char) then
+				return true
+			end
+			return false
+		end
+
+		for _, child in pairs(boatsFolder:GetChildren()) do
+			if isBoatAlive(child) and isOwnedByLocalPlayer(child) then
+				lastDrivenBoat = child
+				return child
+			end
+		end
+
+		if lastDrivenBoat and isBoatAlive(lastDrivenBoat) and lastDrivenBoat:IsDescendantOf(boatsFolder) then
+			return lastDrivenBoat
 		end
 
 		return nil
@@ -7402,42 +7614,41 @@ local function MorganInitCore2(M)
 		n4 = tick()
 	end
 
+	local seaBeastOrbitAngle = 0
 	TeleportToSeaBeast = function(arg)
 		if not arg then return end
 		local humanoidRootPart = arg:FindFirstChild("HumanoidRootPart") or arg.PrimaryPart
 		if not humanoidRootPart then
 			return
 		end
+		tbl18:StopBoatTween(nil, tbl14["Auto Stop & Anchor Boat"] ~= false)
 		local mapFolder = tbl5.Workspace:FindFirstChild("Map")
 		local waterBasePlane = mapFolder and mapFolder:FindFirstChild("WaterBase-Plane")
 		local baseY = (waterBasePlane and waterBasePlane.Position.Y) or 0
+		local dodging = (tbl14["Auto Dodge Sea Beasts Skill"] ~= false) and IsPlayingSeaBeast()
 
-		if math.abs(humanoidRootPart.Position.Y - baseY) <= 190 then
-			if tbl14["Auto Dodge Sea Beasts Skill"] and IsPlayingSeaBeast() then
-				tbl18:ExecuteTween(humanoidRootPart.CFrame * (_G.DodgeSeaPos or CFrame.new(120, 260, 120)), 500)
-			else
-				tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 220, 45))
-			end
-		else
-			tbl18:ExecuteTween(CFrame.new(humanoidRootPart.Position.X, baseY + 180, humanoidRootPart.Position.Z))
-		end
+		seaBeastOrbitAngle = (seaBeastOrbitAngle + 0.22) % (math.pi * 2)
+		local radius = dodging and 68 or 48
+		local hoverY = dodging and (baseY + 95) or math.max(baseY + 42, humanoidRootPart.Position.Y + 34)
+		local ox = math.cos(seaBeastOrbitAngle) * radius
+		local oz = math.sin(seaBeastOrbitAngle) * radius
+		local targetPos = Vector3.new(humanoidRootPart.Position.X + ox, hoverY, humanoidRootPart.Position.Z + oz)
+		tbl18:ExecuteTween(CFrame.lookAt(targetPos, humanoidRootPart.Position))
 	end
 
 	IsPlayingSeaBeast = function()
-		for _, descendant in pairs(tbl5.Workspace.SeaBeasts:GetDescendants()) do
+		local sbFolder = tbl5.Workspace:FindFirstChild("SeaBeasts")
+		if not sbFolder then return false end
+		for _, descendant in pairs(sbFolder:GetDescendants()) do
 			if descendant:IsA("Animator") then
 				for _, v21 in pairs(descendant:GetPlayingAnimationTracks()) do
-					local animationId = v21.Animation.AnimationId
-
+					local animationId = v21.Animation and v21.Animation.AnimationId or ""
 					if animationId == "rbxassetid://8708221792" or animationId == "rbxassetid://8708222556" then
-						local random = math.random
-						_G.DodgeSeaPos = CFrame.new(math.random(0, 700), 300, random(0, 700))
 						return true
 					end
 				end
 			end
 		end
-
 		return false
 	end
 
@@ -9855,9 +10066,17 @@ local function MorganMod_QuestsDraco(M)
 		}
 
 		local SEA1_SECRET_BOSSES = {
+			"Saber Expert", "Greybeard", "The Saw", "Thunder God",
 			"Awakened Gorilla King", "Awakened Bobby", "Awakened Yeti",
-			"Saber Expert", "Greybeard", "The Saw", "Vice Admiral", "Warden",
-			"Chief Warden", "Swan", "Magma Admiral", "Fishman Lord", "Wysper", "Thunder God", "Cyborg",
+			"Vice Admiral", "Warden", "Chief Warden", "Swan", "Magma Admiral", "Fishman Lord", "Wysper", "Cyborg",
+		}
+
+		local SABER_JUNGLE_PLATES = {
+			CFrame.new(-1421, 30, 52),
+			CFrame.new(-1649, 25, 439),
+			CFrame.new(-1182, 14, 391),
+			CFrame.new(-1363, 18, -223),
+			CFrame.new(-1260, 12, -267),
 		}
 
 		local function getObjPos(inst)
@@ -9871,12 +10090,83 @@ local function MorganMod_QuestsDraco(M)
 			return nil
 		end
 
+		local function fireRemoteProgresSafe(name, ...)
+			tbl18:FireRemote(name, ...)
+		end
+
+		local function stepSaberJunglePuzzleOnce()
+			if not tbl8[1] then return false end
+			local char = localPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not hrp then return false end
+
+			local map = tbl5.Workspace:FindFirstChild("Map")
+			local jungle = map and map:FindFirstChild("Jungle")
+			local questPlates = jungle and jungle:FindFirstChild("QuestPlates")
+			local touchedPlate = false
+			if questPlates then
+				for _, plate in ipairs(questPlates:GetChildren()) do
+					local button = plate:FindFirstChild("Button") or plate:FindFirstChildWhichIsA("BasePart")
+					if button and button:IsA("BasePart") and button.Color ~= Color3.fromRGB(0, 255, 0) then
+						tbl18:ExecuteTween(button.CFrame * CFrame.new(0, 2, 0))
+						if type(firetouchinterest) == "function" then
+							pcall(function()
+								firetouchinterest(hrp, button, 0)
+								task.wait()
+								firetouchinterest(hrp, button, 1)
+							end)
+						end
+						touchedPlate = true
+						return true
+					end
+				end
+			end
+
+			if not touchedPlate and tbl18:HasTool("Torch") then
+				fireRemoteProgresSafe("Progres", "Torch")
+				local desertDoorCF = CFrame.new(1114, 5, 4365)
+				tbl18:ExecuteTween(desertDoorCF)
+				return true
+			elseif tbl18:HasTool("Cup") then
+				local sickDropCF = CFrame.new(1395, 37, -1324)
+				local sickManCF = CFrame.new(1456, 88, -1392)
+				if tbl18:GetDistance(sickDropCF.Position) > 40 and tbl18:GetDistance(sickManCF.Position) > 40 then
+					tbl18:ExecuteTween(sickDropCF)
+				else
+					fireRemoteProgresSafe("Progres", "Cup")
+					tbl18:ExecuteTween(sickManCF)
+					fireRemoteProgresSafe("SickMan")
+				end
+				return true
+			elseif tbl18:HasTool("Relic") then
+				tbl18:ExecuteTween(CFrame.new(-1406, 30, 5))
+				return true
+			end
+
+			local mobLeader = tbl18:FindEnemy({ "Mob Leader" }, 8000)
+			if mobLeader then
+				tbl18:EngageEnemy({ "Mob Leader" })
+				return true
+			end
+
+			local saberBoss = tbl18:FindEnemy({ "Saber Expert" }, 8000)
+			if saberBoss then
+				tbl18:EngageEnemy({ "Saber Expert" })
+				return true
+			end
+			return false
+		end
+
+		tbl18.RunSaberPuzzleStep = function()
+			return stepSaberJunglePuzzleOnce()
+		end
+
 		local function findSecretNPCOrTrigger()
 			local char = localPlayer.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			if not hrp then return nil end
 
-			local kw = { "secret", "star", "captain", "clue", "puzzle", "pipe", "zipline", "rescue", "teleporter", "map", "treasure", "switch" }
+			local kw = { "secret", "star", "captain", "clue", "puzzle", "pipe", "zipline", "rescue", "teleporter", "map", "treasure", "switch", "torch", "plate", "cup", "relic" }
 			local bestObj, bestDist = nil, math.huge
 
 			for _, container in ipairs({ tbl5.Workspace:FindFirstChild("NPCs"), tbl5.Workspace:FindFirstChild("Map"), tbl5.Workspace }) do
@@ -9916,7 +10206,7 @@ local function MorganMod_QuestsDraco(M)
 				if npcs then
 					for _, n in ipairs(npcs:GetChildren()) do
 						local nl = string.lower(n.Name)
-						if string.find(nl, "secret", 1, true) or string.find(nl, "experienced captain", 1, true) then
+						if string.find(nl, "secret", 1, true) or string.find(nl, "experienced captain", 1, true) or string.find(nl, "rich man", 1, true) or string.find(nl, "sick man", 1, true) then
 							targetNpc = n
 							break
 						end
@@ -9936,7 +10226,7 @@ local function MorganMod_QuestsDraco(M)
 						end
 						tbl18:FireRemote("SecretsMaster", "Claim")
 						tbl18:FireRemote("SecretsMaster")
-						task.wait(0.25)
+						task.wait(0.2)
 					end
 				else
 					for i = 1, (times or 3) do
@@ -9957,7 +10247,7 @@ local function MorganMod_QuestsDraco(M)
 					tbl18:FireRemote("MiddleTownTeleporter", "Select", islandName)
 					tbl18:FireRemote("IslandSecrets", "SelectIsland", islandName)
 					triggered = triggered + 1
-					task.wait(0.25)
+					task.wait(0.2)
 				end
 			end)
 			return triggered
@@ -9985,7 +10275,7 @@ local function MorganMod_QuestsDraco(M)
 				for _, d in ipairs(tbl5.Workspace:GetDescendants()) do
 					if (d:IsA("ProximityPrompt") or d:IsA("ClickDetector")) and d.Parent then
 						local nl = string.lower(d.Parent.Name)
-						if string.find(nl, "secret", 1, true) or string.find(nl, "star", 1, true) or string.find(nl, "clue", 1, true) then
+						if string.find(nl, "secret", 1, true) or string.find(nl, "star", 1, true) or string.find(nl, "clue", 1, true) or string.find(nl, "puzzle", 1, true) then
 							secretPrompts = secretPrompts + 1
 						end
 					end
@@ -9994,21 +10284,43 @@ local function MorganMod_QuestsDraco(M)
 			return starsText, bossesAlive, secretPrompts
 		end
 
-		result2:Toggle(SecretSea1Sec, "Auto 1st Sea Secret Quest Finisher", "Automate Sea 1 Secret bosses, puzzle prompts, Secrets Master dialogue & 16-island star sweep", "Save", function(arg)
+		result2:Toggle(SecretSea1Sec, "Auto 1st Sea Secret Quest Finisher", "Automate Saber Puzzle, 1st Sea Secret bosses, puzzle prompts & 16-island star sweep", "Save", function(arg)
 			tbl16:SetSave("Auto 1st Sea Secret Finisher", arg)
 			tbl18:StopTween(arg)
+		end)
+
+		result2:Toggle(SecretSea1Sec, "Auto Solve Jungle Saber Puzzle (5 Plates -> Relic -> Boss)", "Automatically press Jungle buttons, burn Desert door, water Sick Man & defeat Mob Leader / Saber Expert", true, function(arg)
+			tbl16:SetSave("Auto Saber Puzzle Sea1", arg)
 		end)
 
 		result2:Toggle(SecretSea1Sec, "Auto Claim Stuck Secret Levels (2-Level Bug Fix)", "Repeatedly talk to Secrets Master NPC/remote to flush owed 5-level secret rewards", true, function(arg)
 			tbl16:SetSave("Auto Claim Secret Levels", arg)
 		end)
 
-		result2:Toggle(SecretSea1Sec, "Include Awakened Sea 1 Bosses", "Prioritize Awakened Gorilla King, Bobby & Yeti", true, function(arg)
+		result2:Toggle(SecretSea1Sec, "Include Awakened Sea 1 Bosses", "Prioritize Saber Expert, Greybeard, The Saw, Thunder God & Awakened Bosses", true, function(arg)
 			tbl16:SetSave("Include Sea 1 Secret Bosses", arg)
 		end)
 
 		result2:Toggle(SecretSea1Sec, "Auto Patrol All 16 Reworked Sea 1 Islands", "Cycle smoothly across every reworked Sea 1 island when hunting remaining stars", true, function(arg)
 			tbl16:SetSave("Patrol Sea 1 Islands", arg)
+		end)
+
+		result2:Button(SecretSea1Sec, "Run Jungle 5-Plate Saber Puzzle Sweep Now", "Visit all 5 Jungle pressure plates & claim Cave Torch automatically", function()
+			if not tbl8[1] then
+				v9:SetNotification({ "Morgan Hub • First Sea Required", "Move to First Sea", "Teleport to First Sea first to run the Jungle Saber Puzzle!", 4, 0.5 })
+				return
+			end
+			tbl4.__spawn(function()
+				local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+				for _, cf in ipairs(SABER_JUNGLE_PLATES) do
+					tbl18:ExecuteTween(cf)
+					task.wait(1.1)
+				end
+				if hrp then
+					tbl18:ExecuteTween(CFrame.new(-1610, 12, 163))
+				end
+				v9:SetNotification({ "Morgan Hub • Saber Puzzle", "5 Plates Visited", "Visited Jungle plates & Torch cave! Enable Auto Finisher to complete full Saber chain.", 5, 0.5 })
+			end)
 		end)
 
 		result2:Button(SecretSea1Sec, "Claim Stuck Secret Levels Now (Secrets Master)", "Re-trigger Secrets Master 6x to fix the 2-level reward bug", function()
@@ -10028,7 +10340,7 @@ local function MorganMod_QuestsDraco(M)
 			end)
 		end)
 
-		result2:Button(SecretSea1Sec, "Scan Sea 1 Secrets & Star Map Progress", "Inspect World Map stars, alive Awakened Bosses & active Secret prompts", function()
+		result2:Button(SecretSea1Sec, "Scan Sea 1 Secrets & Star Map Progress", "Inspect World Map stars, alive Secret Bosses & active Secret prompts", function()
 			local st, alive, prompts = scanSea1SecretsStatus()
 			local bStr = #alive > 0 and table.concat(alive, ", ") or "None currently spawned"
 			v9:SetNotification({ "Morgan Hub • Sea 1 Secrets", st, "Prompts: " .. tostring(prompts) .. " | Bosses: " .. bStr, 6, 0.5 })
@@ -10051,6 +10363,10 @@ local function MorganMod_QuestsDraco(M)
 
 				if tbl14["Include Sea 1 Secret Bosses"] ~= false and tbl18:FindEnemy(SEA1_SECRET_BOSSES) then
 					tbl18:EngageEnemy(SEA1_SECRET_BOSSES)
+					return
+				end
+
+				if tbl14["Auto Saber Puzzle Sea1"] ~= false and stepSaberJunglePuzzleOnce() then
 					return
 				end
 
@@ -10099,7 +10415,7 @@ local function MorganMod_QuestsDraco(M)
 					end
 					islandCursor = (islandCursor % #SEA1_ISLAND_ROUTE) + 1
 				end
-			end, 0.5)
+			end, 0.45)
 		end)
 	end
 
@@ -10240,193 +10556,253 @@ local function MorganMod_QuestsDraco(M)
 end
 local function MorganMod_SeaEvents(M)
 	local v9, result2, T, v14, v15, tbl4, tbl5, tbl6, tbl9, tbl14, tbl16, tbl18, localPlayer, SetAim, TeleportToSeaBeast, level = M.v9, M.result2, M.T, M.v14, M.v15, M.tbl4, M.tbl5, M.tbl6, M.tbl9, M.tbl14, M.tbl16, M.tbl18, M.localPlayer, M.SetAim, M.TeleportToSeaBeast, M.level
-	do
-	local v40 = v14:AddSection("Kitsune Island")
-	local v41 = v40:AddParagraph({ Title = "Island Status", Content = "Checking..." })
-	local v42 = v40:AddParagraph({ Title = "Azure Ember", Content = "0" })
+	local UIS = tbl5.UserInputService
+	local playerGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
 
-	tbl4.__spawn(function()
-		while task.wait(2) do
-			local mapFolder = tbl5.Workspace:FindFirstChild("Map")
-			v41:Set({
-				Title = "Island Status",
-				Content = (mapFolder and mapFolder:FindFirstChild("KitsuneIsland")) and "Kitsune Island is Spawned!" or "Kitsune Island is not Spawned",
-			})
-		end
-	end)
+	tbl14["Auto Stop & Anchor Boat"] = (tbl14["Auto Stop & Anchor Boat"] ~= false)
+	tbl14["Require Seated To Sail"] = (tbl14["Require Seated To Sail"] ~= false)
+	tbl14["Anti Speed Limit Boat"] = (tbl14["Anti Speed Limit Boat"] ~= false)
+	tbl14["Auto Return To Boat"] = (tbl14["Auto Return To Boat"] ~= false)
+	if not tbl14["Sea Boat Speed"] then tbl14["Sea Boat Speed"] = 215 end
+	if not tbl14["Select Buy Boat"] then tbl14["Select Buy Boat"] = "PirateBrigade" end
 
-	tbl4.__spawn(function()
-		while task.wait(2) do
-			v42:Set({ Title = "Azure Ember", Content = tostring(tbl18:GetMaterialCount("Azure Ember")) })
-		end
-	end)
+	local seaHudEnabled = false
+	local seaHudGui, seaHudBoatLbl, seaHudStateLbl, seaHudThreatLbl
 
-	result2:Toggle(v40, "Auto Summon Kitsune Island", "Sail to summon Kitsune Island", "Save", function(arg)
-		tbl16:SetSave("Auto Summon Kitsune Island", arg)
-		tbl18:StopTween(arg)
-	end)
-
-	tbl4.__spawn(function()
-		tbl18:CreateLoop("Auto Summon Kitsune Island", function()
-			if not tbl5.Workspace.Map:FindFirstChild("KitsuneIsland") then
-				local playerBoat = tbl18:GetPlayerBoat()
-
-				if not playerBoat then
-					tbl18:BuySeaBoatAtDealer("PirateBrigade")
-				elseif playerBoat then
-					local vehicleSeat = playerBoat:FindFirstChild("VehicleSeat")
-					local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
-
-					if not humanoid or not humanoid.Sit then
-						if vehicleSeat then
-							tbl18:ExecuteTween(vehicleSeat.CFrame)
-						end
-					else
-						tbl18:ExecuteBoatTween(playerBoat, playerBoat.PrimaryPart.CFrame * CFrame.new(0, 5, -50000))
+	local function makeSeaHudDraggable(frame)
+		if not frame then return end
+		local dragging, dragInput, dragStart, startPos = false, nil, nil, nil
+		frame.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				dragging = true
+				dragStart = input.Position
+				startPos = frame.Position
+				input.Changed:Connect(function()
+					if input.UserInputState == Enum.UserInputState.End then
+						dragging = false
 					end
-				end
-			elseif tbl5.Workspace.Map:FindFirstChild("KitsuneIsland") then
-				local shrineActive = tbl5.Workspace.Map.KitsuneIsland:FindFirstChild("ShrineActive")
-
-				if shrineActive and shrineActive:FindFirstChild("NeonShrinePart") then
-					tbl18:ExecuteTween(shrineActive.NeonShrinePart.CFrame * CFrame.new(0, 40, 10))
-				end
+				end)
 			end
 		end)
-	end)
-
-	result2:Toggle(v40, "Tween to Kitsune Island", "Teleport to Kitsune Island", "Save", function(arg)
-		tbl16:SetSave("Tween to Kitsune Island", arg)
-		tbl18:StopTween(arg)
-	end)
-
-	tbl4.__spawn(function()
-		tbl18:CreateLoop("Tween to Kitsune Island", function()
-			if tbl5.Workspace.Map and tbl5.Workspace.Map:FindFirstChild("KitsuneIsland") then
-				local shrineActive = tbl5.Workspace.Map.KitsuneIsland:FindFirstChild("ShrineActive")
-
-				if shrineActive and shrineActive:FindFirstChild("NeonShrinePart") then
-					tbl18:ExecuteTween(shrineActive.NeonShrinePart.CFrame + Vector3.new(0, 0, 5))
+		frame.InputChanged:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+				dragInput = input
+			end
+		end)
+		if UIS then
+			UIS.InputChanged:Connect(function(input)
+				if input == dragInput and dragging and dragStart and startPos then
+					local delta = input.Position - dragStart
+					frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 				end
-			end
-		end)
-	end)
+			end)
+		end
+	end
 
-	result2:Toggle(v40, "Auto Collect Azure Ember", "Collect Azure Ember", "Save", function(arg)
-		tbl16:SetSave("Auto Collect Azure Ember", arg)
-		tbl18:StopTween(arg)
-	end)
+	local function EnsureSeaHUD()
+		if not playerGui then return end
+		if seaHudGui and seaHudGui.Parent then
+			seaHudGui.Enabled = seaHudEnabled
+			return
+		end
+		local sg = Instance.new("ScreenGui")
+		sg.Name = "MorganHub_SeaHUD"
+		sg.ResetOnSpawn = false
+		sg.DisplayOrder = 92
+		sg.Enabled = seaHudEnabled
+		sg.Parent = playerGui
+		seaHudGui = sg
 
-	tbl4.__spawn(function()
-		tbl18:CreateLoop("Auto Collect Azure Ember", function()
-			if tbl5.Workspace:FindFirstChild("AttachedAzureEmber") then
-				local emberTemplate = tbl5.Workspace:FindFirstChild("EmberTemplate")
+		local fr = Instance.new("Frame", sg)
+		fr.Size = UDim2.fromOffset(248, 88)
+		fr.Position = UDim2.new(0, 16, 0.5, -190)
+		fr.BackgroundColor3 = Color3.fromRGB(10, 18, 34)
+		fr.BackgroundTransparency = 0.08
+		fr.BorderSizePixel = 0
+		makeSeaHudDraggable(fr)
+		Instance.new("UICorner", fr).CornerRadius = UDim.new(0, 12)
+		local st = Instance.new("UIStroke", fr)
+		st.Color = Color3.fromRGB(56, 189, 248)
+		st.Transparency = 0.25
+		st.Thickness = 1.4
 
-				if emberTemplate and emberTemplate:FindFirstChild("Part") then
-					tbl18:ExecuteTween(emberTemplate.Part.CFrame, 500)
-				end
-			end
-		end)
-	end)
+		local title = Instance.new("TextLabel", fr)
+		title.Size = UDim2.new(1, -16, 0, 18)
+		title.Position = UDim2.fromOffset(10, 6)
+		title.BackgroundTransparency = 1
+		title.Font = Enum.Font.GothamBold
+		title.TextSize = 11
+		title.TextXAlignment = Enum.TextXAlignment.Left
+		title.TextColor3 = Color3.fromRGB(125, 211, 252)
+		title.Text = "SEA EVENTS & BOAT RADAR"
 
-	result2:Toggle(v40, "Auto Trade Azure Ember", "Trade Azure Ember", "Save", function(arg)
-		tbl16:SetSave("Auto Trade Azure Ember", arg)
-	end)
+		seaHudBoatLbl = Instance.new("TextLabel", fr)
+		seaHudBoatLbl.Size = UDim2.new(1, -16, 0, 16)
+		seaHudBoatLbl.Position = UDim2.fromOffset(10, 26)
+		seaHudBoatLbl.BackgroundTransparency = 1
+		seaHudBoatLbl.Font = Enum.Font.Code
+		seaHudBoatLbl.TextSize = 11
+		seaHudBoatLbl.TextXAlignment = Enum.TextXAlignment.Left
+		seaHudBoatLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
+		seaHudBoatLbl.Text = "Boat: None | HP: --"
 
-	tbl4.__spawn(function()
-		tbl18:CreateLoop("Auto Trade Azure Ember", function()
-			local rfKitsuneStatuePray = tbl6.Net:FindFirstChild("RF/KitsuneStatuePray")
+		seaHudStateLbl = Instance.new("TextLabel", fr)
+		seaHudStateLbl.Size = UDim2.new(1, -16, 0, 16)
+		seaHudStateLbl.Position = UDim2.fromOffset(10, 44)
+		seaHudStateLbl.BackgroundTransparency = 1
+		seaHudStateLbl.Font = Enum.Font.Code
+		seaHudStateLbl.TextSize = 11
+		seaHudStateLbl.TextXAlignment = Enum.TextXAlignment.Left
+		seaHudStateLbl.TextColor3 = Color3.fromRGB(110, 231, 183)
+		seaHudStateLbl.Text = "Boat State: IDLE | Anti-Cap: 255"
 
-			if rfKitsuneStatuePray then
-				rfKitsuneStatuePray:InvokeServer()
-			end
+		seaHudThreatLbl = Instance.new("TextLabel", fr)
+		seaHudThreatLbl.Size = UDim2.new(1, -16, 0, 16)
+		seaHudThreatLbl.Position = UDim2.fromOffset(10, 62)
+		seaHudThreatLbl.BackgroundTransparency = 1
+		seaHudThreatLbl.Font = Enum.Font.GothamBold
+		seaHudThreatLbl.TextSize = 11
+		seaHudThreatLbl.TextXAlignment = Enum.TextXAlignment.Left
+		seaHudThreatLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
+		seaHudThreatLbl.Text = "Threats: Clear"
+	end
 
-			tbl18:FireRemote("KitsuneStatuePray")
-		end)
-	end)
+	do
+	-- ============================================================
+	-- REBUILT SEA EVENT ENGINE (ANCHOR-ON-DISMOUNT & ANTI-SPEED-LIMIT)
+	-- ============================================================
+	local SeaMainSec = v14:AddSection("Sea Event Reborn (Anti-SpeedLimit & Anchor)", true)
 
-	local v43 = v14:AddSection("Sea Event (Fixed Sea 3 + Radar)", true)
-
-	local SeaRadarPara = v43:AddParagraph({
-		Title = "Live Sea Event Radar",
-		Content = "Boat: Scanning... | Target Danger: Level 6\nActive: Checking nearby Sea Beasts, Terrorsharks & Ships...",
+	local SeaRadarPara = SeaMainSec:AddParagraph({
+		Title = "Live Sea Event & Boat Radar",
+		Content = "Boat: Scanning... | State: IDLE | Target Danger: Level 6\nThreats: Checking Sea Beasts, Terrorsharks, Ghost Ships & Swarm...",
 	})
 
-	result2:Dropdown(v43, "Danger Level", "Sea danger level", false, { "1", "2", "3", "4", "5", "6", "infinite" }, { "6" }, function(arg)
+	result2:Dropdown(SeaMainSec, "Danger Level", "Sea danger zone to patrol", false, { "1", "2", "3", "4", "5", "6", "infinite" }, { "6" }, function(arg)
 		tbl16:SetSave("Select Level Danger", arg)
 	end)
 
-	result2:Dropdown(v43, "Boat Type", "Boat to purchase", false, { "PirateBrigade", "PirateGrandBrigade", "Beast Hunter", "MarineBrigade", "MarineGrandBrigade" }, { "PirateBrigade" }, function(arg)
+	result2:Dropdown(SeaMainSec, "Boat Type (All Boats Supported)", "Choose ANY boat to summon or pilot automatically", false, tbl18.AllBoatList, { "PirateBrigade" }, function(arg)
 		tbl16:SetSave("Select Buy Boat", arg)
 	end)
 
-	result2:Slider(v43, "Boat Sail Speed", "Adjust Sea Event boat tween speed", 160, 460, 290, function(val)
-		tbl14["Sea Boat Speed"] = tonumber(val) or 290
+	result2:Slider(SeaMainSec, "Boat Cruise Speed (Anti-SpeedLimit)", "Safe speed cap <= 255 prevents rubberbanding/teleporting behind", 100, 285, 215, function(val)
+		tbl14["Sea Boat Speed"] = tonumber(val) or 215
 	end)
 
-	result2:Button(v43, "Buy & Board Selected Boat Now", "Auto-travel to nearest Boat Dealer (Sea 1/2/3) & buy boat", function()
+	result2:Toggle(SeaMainSec, "Auto Stop & Anchor Boat On Dismount", "Instantly cancels boat tween & anchors ship the moment you jump out", true, function(arg)
+		tbl14["Auto Stop & Anchor Boat"] = (arg == true)
+		if not arg then
+			tbl18:UnanchorBoat()
+		end
+	end)
+
+	result2:Toggle(SeaMainSec, "Anti-Speed-Limit Cruise Cap (<= 255)", "Stepped cruising below server speed cap so boat never gets flagged", true, function(arg)
+		tbl14["Anti Speed Limit Boat"] = (arg == true)
+	end)
+
+	result2:Toggle(SeaMainSec, "Auto Return To Parked Boat After Fight", "Smoothly boards your anchored boat again once all Sea Threats clear", true, function(arg)
+		tbl14["Auto Return To Boat"] = (arg == true)
+	end)
+
+	result2:Toggle(SeaMainSec, "Live Sea Event & Boat Radar HUD", "Show draggable floating Sea HUD (Boat HP, Anchor State & Active Threats)", false, function(arg)
+		seaHudEnabled = (arg == true)
+		EnsureSeaHUD()
+	end)
+
+	result2:Button(SeaMainSec, "Buy & Board Selected Boat Now", "Auto-travel to nearest Boat Dealer (Sea 1/2/3) & summon selected boat", function()
 		tbl4.__spawn(function()
 			tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"])
+			local b = tbl18:GetPlayerBoat()
+			if b and b:FindFirstChild("VehicleSeat") then
+				tbl18:ExecuteTween(b.VehicleSeat.CFrame * CFrame.new(0, 2, 0))
+			end
 		end)
 	end)
 
-	result2:Dropdown(v43, "Combat Weapon", "Weapon for sea combat", false, { "Melee", "Blox Fruit", "Gun", "Sword", "Random" }, { "Random" }, function(arg)
+	result2:Button(SeaMainSec, "Teleport / Return To My Boat Now", "Stop sea action, unanchor & board your current boat immediately", function()
+		local b = tbl18:GetPlayerBoat()
+		if b and b:FindFirstChild("VehicleSeat") then
+			tbl18:UnanchorBoat(b)
+			tbl18:ExecuteTween(b.VehicleSeat.CFrame * CFrame.new(0, 2, 0))
+			v9:SetNotification({ "Morgan Sea", "Returning to Boat", "Boarding " .. b.Name .. "...", 3, 0.5 })
+		else
+			v9:SetNotification({ "Morgan Sea", "No Boat Found", "Click 'Buy & Board Selected Boat Now' at a Boat Dealer.", 4, 0.5 })
+		end
+	end)
+
+	result2:Button(SeaMainSec, "Park & Anchor Boat Right Here", "Immediately stop any boat tween and lock your boat safely in place", function()
+		local b = tbl18:GetPlayerBoat()
+		tbl18:StopBoatTween(b, true)
+		v9:SetNotification({ "Morgan Sea", "Boat Anchored", (b and b.Name or "Boat") .. " parked & tween cancelled.", 3, 0.5 })
+	end)
+
+	SeaMainSec:AddLine()
+
+	result2:Dropdown(SeaMainSec, "Combat Weapon", "Preferred weapon during Sea Events", false, { "Melee", "Blox Fruit", "Gun", "Sword", "Random" }, { "Random" }, function(arg)
 		tbl16:SetSave("Choose Equip ", arg)
 	end)
 
-	result2:Dropdown(v43, "Combat Skills", "Skills to use", true, { "Z", "X", "C", "V", "F" }, { "Z", "X", "C", "V" }, function(arg)
+	result2:Dropdown(SeaMainSec, "Combat Skills", "Skills to cast on Sea Beasts & Terrorsharks", true, { "Z", "X", "C", "V", "F" }, { "Z", "X", "C", "V" }, function(arg)
 		tbl16:SetSave("Skill  ", arg, true)
 	end)
 
-	result2:Toggle(v43, "Protect Boat", "Auto-evade enemies targeting your boat", true, function(arg)
+	result2:Toggle(SeaMainSec, "Auto Farm Sea", "Full Rebuilt Sea Farm (anchors boat on fight, clears threats, returns to boat cleanly)", "Save", function(arg)
+		tbl16:SetSave("Auto Farm Sea", arg)
+		tbl18:StopTween(arg)
+		if not arg then
+			tbl18:StopBoatTween(tbl18:GetPlayerBoat(), tbl14["Auto Stop & Anchor Boat"] ~= false)
+		end
+	end)
+
+	result2:Toggle(SeaMainSec, "Protect Boat (Gentle Wave Lift)", "Gently lifts parked boat out of low HP danger without random teleport jitter", true, function(arg)
 		tbl16:SetSave("Protect Boat", arg)
 	end)
 
-	tbl4.__spawn(function()
-		local cFrame = nil
-
-		tbl18:CreateLoop("Protect Boat", function()
-			if tbl14["Auto Summon Prehistoric Island"] or tbl14["Auto Summon Mirage Island"] or tbl14["Auto Summon Kitsune Island"] then
-				return
-			end
-			local playerBoat = tbl18:GetPlayerBoat()
-			local character = localPlayer.Character
-			if not (tbl18:IsEntityAlive(character) and playerBoat and playerBoat:FindFirstChild("VehicleSeat")) then
-				return
-			end
-			local humanoid = character:FindFirstChildOfClass("Humanoid")
-
-			if humanoid and not humanoid.Sit then
-				local flag = tbl18:FindEnemy({ "PirateGrandBrigade", "PirateBrigade", "FishBoat" }, 1800, "Boat")
-					or tbl18:FindEnemy({ "Terrorshark", "Piranha", "Fish Crew Member", "Shark" }, 1800)
-
-				if not flag then
-					local activeSb = tbl18:FindActiveSeaBeast()
-					if activeSb then
-						local hrp = activeSb:FindFirstChild("HumanoidRootPart") or activeSb.PrimaryPart
-						if hrp and tbl18:GetDistance(hrp.Position) <= 3500 then
-							flag = true
-						end
-					end
-				end
-
-				if flag then
-					if not cFrame then
-						cFrame = playerBoat.VehicleSeat.CFrame
-					end
-					playerBoat.VehicleSeat.CFrame = cFrame + Vector3.new(math.random(75, 110), math.random(75, 110), math.random(75, 110))
-				elseif cFrame then
-					playerBoat.VehicleSeat.CFrame = cFrame
-					cFrame = nil
-				end
-			else
-				cFrame = nil
-			end
-		end, 0.25)
+	result2:Toggle(SeaMainSec, "No Fog", "Remove sea fog & boost visibility", "Save", function(arg)
+		tbl16:SetSave("No Fog", arg)
 	end)
 
-	result2:Toggle(v43, "No Fog", "Remove sea fog & boost visibility", "Save", function(arg)
-		tbl16:SetSave("No Fog", arg)
+	result2:Toggle(SeaMainSec, "Auto Dodge Rough Sea", "Steer smoothly around rough sea storms", true, function(arg)
+		tbl16:SetSave("Auto Dodge Rough Sea", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "No Clip Rock", "Pass cleanly through sea rocks while piloting boat", true, function(arg)
+		tbl16:SetSave("No Clip Rock", arg)
+	end)
+
+	SeaMainSec:AddLine()
+
+	result2:Toggle(SeaMainSec, "Farm Terrorshark", "Engage & dodge Terrorshark", true, function(arg)
+		tbl16:SetSave("Terrorshark", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Dodge Terrorshark Skill", "Lift safely when Terrorshark leaps/bites", true, function(arg)
+		tbl16:SetSave("Auto Dodge Terrorshark Skill", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Attack Sea Beasts", "Attack ALL active Sea Beasts cleanly", true, function(arg)
+		tbl16:SetSave("Attack Sea Beasts", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Dodge Sea Beasts Skill", "Smoothly orbit & dodge Sea Beast water laser", true, function(arg)
+		tbl16:SetSave("Auto Dodge Sea Beasts Skill", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Attack Ghost Ship", "Attack Haunted / Pirate / Fish Boats", true, function(arg)
+		tbl16:SetSave("Attack Ghost Ship", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Attack Piranha", "Attack Piranhas", true, function(arg)
+		tbl16:SetSave("Attack Piranha", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Attack Shark", "Attack Sharks", true, function(arg)
+		tbl16:SetSave("Attack Shark", arg)
+	end)
+
+	result2:Toggle(SeaMainSec, "Attack Fish Crew", "Attack Fish Crew Members", true, function(arg)
+		tbl16:SetSave("Attack Fish Crew Member", arg)
 	end)
 
 	tbl4.__spawn(function()
@@ -10439,102 +10815,82 @@ local function MorganMod_SeaEvents(M)
 		end, 0.5)
 	end)
 
-	result2:Toggle(v43, "Auto Dodge Rough Sea", "Avoid rough sea lightning & storms", true, function(arg)
-		tbl16:SetSave("Auto Dodge Rough Sea", arg)
-	end)
-
-	result2:Toggle(v43, "No Clip Rock", "Pass through sea rocks while boating", true, function(arg)
-		tbl16:SetSave("No Clip Rock", arg)
-	end)
-
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("No Clip Rock", function()
 			local char = localPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local flag = hum and hum.Sit == true
+			local isSitting = (hum and hum.Sit == true)
 			local boats = tbl5.Workspace:FindFirstChild("Boats")
 			if boats then
 				for _, descendant in pairs(boats:GetDescendants()) do
-					if descendant:IsA("BasePart") and descendant.CanCollide == flag then
-						descendant.CanCollide = not flag
+					if descendant:IsA("BasePart") and descendant.CanCollide == isSitting then
+						descendant.CanCollide = not isSitting
 					end
 				end
 			end
 			if char then
 				for _, descendant in pairs(char:GetDescendants()) do
-					if descendant:IsA("BasePart") and descendant.CanCollide == flag then
-						descendant.CanCollide = not flag
+					if descendant:IsA("BasePart") and descendant.CanCollide == isSitting then
+						descendant.CanCollide = not isSitting
 					end
 				end
 			end
-		end, 0.2)
+		end, 0.25)
 	end)
 
-	v43:AddLine()
-
-	result2:Toggle(v43, "Auto Farm Sea", "Full Sea Event auto-sail, patrol orbit & combat (Fixed Sea 3!)", "Save", function(arg)
-		tbl16:SetSave("Auto Farm Sea", arg)
-		tbl18:StopTween(arg)
-	end)
-
-	v43:AddLine()
-
-	result2:Toggle(v43, "Farm Terrorshark", "Attack Terrorshark", true, function(arg)
-		tbl16:SetSave("Terrorshark", arg)
-	end)
-
-	result2:Toggle(v43, "Dodge Terrorshark Skill", "Avoid Terrorshark attacks safely", true, function(arg)
-		tbl16:SetSave("Auto Dodge Terrorshark Skill", arg)
-	end)
-
-	v43:AddLine()
-
-	result2:Toggle(v43, "Attack Sea Beasts", "Attack Sea Beasts", true, function(arg)
-		tbl16:SetSave("Attack Sea Beasts", arg)
-	end)
-
-	result2:Toggle(v43, "Dodge Sea Beasts Skill", "Avoid Sea Beast water laser", true, function(arg)
-		tbl16:SetSave("Auto Dodge Sea Beasts Skill", arg)
-	end)
-
-	v43:AddLine()
-
-	result2:Toggle(v43, "Attack Ghost Ship", "Attack Ghost / Pirate / Fish Boats", true, function(arg)
-		tbl16:SetSave("Attack Ghost Ship", arg)
-	end)
-
-	v43:AddLine()
-
-	result2:Toggle(v43, "Attack Piranha", "Attack Piranha", true, function(arg)
-		tbl16:SetSave("Attack Piranha", arg)
-	end)
-
-	result2:Toggle(v43, "Attack Shark", "Attack Shark", true, function(arg)
-		tbl16:SetSave("Attack Shark", arg)
-	end)
-
-	result2:Toggle(v43, "Attack Fish Crew", "Attack Fish Crew", true, function(arg)
-		tbl16:SetSave("Attack Fish Crew Member", arg)
+	tbl4.__spawn(function()
+		local liftedBoat = nil
+		local originalSeatY = nil
+		tbl18:CreateLoop("Protect Boat", function()
+			local playerBoat = tbl18:GetPlayerBoat()
+			if not (playerBoat and playerBoat:FindFirstChild("VehicleSeat")) then return end
+			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+			local bHum = playerBoat:FindFirstChild("Humanoid") or playerBoat:FindFirstChild("Health")
+			local lowHP = bHum and (tonumber(bHum.Value) or 9999) < 750
+			local seat = playerBoat.VehicleSeat
+			if hum and not hum.Sit and lowHP then
+				if liftedBoat ~= playerBoat then
+					liftedBoat = playerBoat
+					originalSeatY = seat.Position.Y
+				end
+				seat.Anchored = true
+				local targetY = math.max(originalSeatY + 38, 45)
+				if math.abs(seat.Position.Y - targetY) > 4 then
+					seat.CFrame = CFrame.new(seat.Position.X, targetY, seat.Position.Z)
+				end
+			elseif hum and hum.Sit and liftedBoat == playerBoat then
+				liftedBoat = nil
+				originalSeatY = nil
+			end
+		end, 0.4)
 	end)
 
 	do
 		local seaPatrolAngle = 0
+		local roughDodgeOffset = 0
 		local lastRadarTick = 0
-		local function FireSeaSkillsAndClick(aimCF)
+
+		local function FireSeaSkillsAndClick(aimCF, allowMeleeM1)
 			if aimCF then SetAim(aimCF) end
 			tbl18:ActivateHaki()
 			local wpnChoice = tbl14["Choose Equip "]
 			if wpnChoice == "Random" or not wpnChoice then
-				local picks = { "Melee", "Blox Fruit", "Sword", "Gun" }
+				local picks = { "Blox Fruit", "Sword", "Gun", "Melee" }
 				wpnChoice = picks[math.random(1, #picks)]
 			end
 			tbl18:EquipToolByTip(wpnChoice)
-			if tbl14["Fruit M1 Attack"] ~= false then
+			if wpnChoice == "Gun" then
+				tbl18:ExecuteGunAttack(aimCF and aimCF.Position)
+			elseif allowMeleeM1 ~= false and tbl14["Fruit M1 Attack"] ~= false then
 				tbl18:ExecuteBladeHits()
 			end
 			pcall(function()
 				local vu = game:GetService("VirtualUser")
-				if vu then vu:Button1Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame) vu:Button1Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame) end
+				local cam = workspace.CurrentCamera
+				if vu and cam then
+					vu:Button1Down(Vector2.new(0, 0), cam.CFrame)
+					vu:Button1Up(Vector2.new(0, 0), cam.CFrame)
+				end
 			end)
 			for _, sk in next, (tbl14["Skill  "] or { "Z", "X", "C", "V" }), nil do
 				if tbl18:IsSkillAvailable(sk) then
@@ -10543,49 +10899,74 @@ local function MorganMod_SeaEvents(M)
 			end
 		end
 
-		local function EngageWaterEnemy(enemyModel, hoverHeight)
-			if not enemyModel then return end
-			local targetPart = enemyModel:FindFirstChild("HumanoidRootPart") or enemyModel.PrimaryPart or enemyModel:FindFirstChild("VehicleSeat")
-			if not targetPart then return end
+		local function EnsureSafeDismount(playerBoat)
 			local char = localPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			tbl18:StopBoatTween(playerBoat, tbl14["Auto Stop & Anchor Boat"] ~= false)
 			if hum and hum.Sit then
 				hum.Sit = false
 				hum.Jump = true
-				task.wait(0.08)
+				task.wait(0.1)
 			end
+		end
+
+		local function EngageWaterEnemy(enemyModel, hoverHeight, playerBoat)
+			if not enemyModel then return end
+			local targetPart = enemyModel:FindFirstChild("HumanoidRootPart") or enemyModel.PrimaryPart or enemyModel:FindFirstChild("VehicleSeat")
+			if not targetPart then return end
+			EnsureSafeDismount(playerBoat)
 			tbl18:ExecuteTween(targetPart.CFrame * CFrame.new(0, hoverHeight or 36, 0))
-			if tbl18:GetDistance(targetPart.Position) <= 140 then
-				FireSeaSkillsAndClick(targetPart.CFrame)
+			if tbl18:GetDistance(targetPart.Position) <= 165 then
+				FireSeaSkillsAndClick(targetPart.CFrame, true)
 			end
 		end
 
 		tbl4.__spawn(function()
 			while not v9.Unloaded do
 				pcall(function()
-					if tick() - lastRadarTick >= 1.5 then
+					if tick() - lastRadarTick >= 1.2 then
 						lastRadarTick = tick()
 						local myBoat = tbl18:GetPlayerBoat()
+						local char = localPlayer.Character
+						local hum = char and char:FindFirstChildOfClass("Humanoid")
+						local isSitting = (hum and hum.Sit == true)
 						local sb = tbl18:FindActiveSeaBeast()
 						local ts = tbl18:FindEnemy({ "Terrorshark" }, 3500)
 						local gs = tbl18:FindEnemy({ "PirateGrandBrigade", "PirateBrigade", "FishBoat" }, 3500, "Boat")
 						local pr = tbl18:FindEnemy({ "Piranha", "Shark", "Fish Crew Member" }, 2500)
+						local stateStr = isSitting and "SAILING" or (myBoat and myBoat.PrimaryPart and myBoat.PrimaryPart.Anchored and "ANCHORED" or "DISMOUNTED")
+						local bHp = "-"
+						if myBoat then
+							local bh = myBoat:FindFirstChild("Humanoid") or myBoat:FindFirstChild("Health")
+							if bh then bHp = tostring(math.floor(tonumber(bh.Value) or 0)) end
+						end
+						local threats = {}
+						if sb then table.insert(threats, "SeaBeast") end
+						if ts then table.insert(threats, "Terrorshark") end
+						if gs then table.insert(threats, "GhostShip") end
+						if pr then table.insert(threats, "Swarm") end
+						local threatStr = (#threats > 0) and table.concat(threats, ", ") or "Clear"
+						local summary = string.format(
+							"Sea %d | Boat: %s (HP %s) | %s | Danger: %s\nThreats: %s",
+							tbl18:GetSeaIndex(),
+							myBoat and myBoat.Name or "None",
+							bHp,
+							stateStr,
+							tostring(tbl14["Select Level Danger"] or "6"),
+							threatStr
+						)
 						SeaRadarPara:Set({
-							Title = "Live Sea Event Radar",
-							Content = string.format(
-								"Sea %d | Boat: %s | Danger: %s\nSeaBeast: %s | Terrorshark: %s | GhostShip: %s | Swarm: %s",
-								tbl18:GetSeaIndex(),
-								myBoat and myBoat.Name or "None",
-								tostring(tbl14["Select Level Danger"] or "6"),
-								sb and "ACTIVE" or "No",
-								ts and "ACTIVE" or "No",
-								gs and "ACTIVE" or "No",
-								pr and "ACTIVE" or "No"
-							),
+							Title = "Live Sea Event & Boat Radar",
+							Content = summary,
 						})
+						if seaHudEnabled and seaHudBoatLbl then
+							seaHudBoatLbl.Text = string.format("Boat: %s • HP: %s", myBoat and myBoat.Name or "None", bHp)
+							seaHudStateLbl.Text = string.format("State: %s • Speed Cap: %d", stateStr, tonumber(tbl14["Sea Boat Speed"]) or 215)
+							seaHudThreatLbl.Text = "Threats: " .. threatStr
+						end
 					end
 				end)
-				task.wait(1.5)
+				task.wait(1.2)
 			end
 		end)
 
@@ -10608,51 +10989,58 @@ local function MorganMod_SeaEvents(M)
 					local hrp = terrorshark:FindFirstChild("HumanoidRootPart") or terrorshark.PrimaryPart
 					if hrp then
 						if tbl14["Auto Dodge Terrorshark Skill"] ~= false and hrp.Position.Y > -3 then
-							EngageWaterEnemy(terrorshark, 95)
+							EngageWaterEnemy(terrorshark, 92, playerBoat)
 						else
-							EngageWaterEnemy(terrorshark, 42)
+							EngageWaterEnemy(terrorshark, 40, playerBoat)
 						end
-					end
-				elseif tbl14["Attack Piranha"] ~= false and piranha then
-					EngageWaterEnemy(piranha, 34)
-				elseif tbl14["Attack Shark"] ~= false and shark then
-					EngageWaterEnemy(shark, 34)
-				elseif tbl14["Attack Fish Crew Member"] ~= false and fishCrew then
-					EngageWaterEnemy(fishCrew, 34)
-				elseif tbl14["Attack Ghost Ship"] ~= false and ghostShip and ghostShip:FindFirstChild("VehicleSeat") then
-					local seat = ghostShip.VehicleSeat
-					local hum = localPlayer.Character:FindFirstChildOfClass("Humanoid")
-					if hum and hum.Sit then hum.Sit = false end
-					local hoverH = (hum and hum.Health <= 4500) and 140 or 58
-					tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, hoverH, 0))
-					if tbl18:GetDistance(seat.Position) <= 130 then
-						FireSeaSkillsAndClick(seat.CFrame)
 					end
 				elseif tbl14["Attack Sea Beasts"] ~= false and seaBeast then
 					local hrp = seaBeast:FindFirstChild("HumanoidRootPart") or seaBeast.PrimaryPart
 					if hrp and tbl18:GetDistance(hrp.Position) <= 5000 then
-						local hum = localPlayer.Character:FindFirstChildOfClass("Humanoid")
-						if hum and hum.Sit then hum.Sit = false end
+						EnsureSafeDismount(playerBoat)
 						TeleportToSeaBeast(seaBeast)
-						if tbl18:GetDistance(hrp.Position) <= 650 then
-							FireSeaSkillsAndClick(hrp.CFrame)
+						if tbl18:GetDistance(hrp.Position) <= 320 then
+							FireSeaSkillsAndClick(hrp.CFrame, false)
 						end
 					end
+				elseif tbl14["Attack Ghost Ship"] ~= false and ghostShip and ghostShip:FindFirstChild("VehicleSeat") then
+					local seat = ghostShip.VehicleSeat
+					EnsureSafeDismount(playerBoat)
+					local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+					local hoverH = (hum and hum.Health <= 4500) and 125 or 54
+					tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, hoverH, 0))
+					if tbl18:GetDistance(seat.Position) <= 150 then
+						FireSeaSkillsAndClick(seat.CFrame, true)
+					end
+				elseif tbl14["Attack Piranha"] ~= false and piranha then
+					EngageWaterEnemy(piranha, 32, playerBoat)
+				elseif tbl14["Attack Shark"] ~= false and shark then
+					EngageWaterEnemy(shark, 32, playerBoat)
+				elseif tbl14["Attack Fish Crew Member"] ~= false and fishCrew then
+					EngageWaterEnemy(fishCrew, 32, playerBoat)
 				elseif playerBoat then
-					local hum = localPlayer.Character:FindFirstChildOfClass("Humanoid")
+					local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
 					local seat = playerBoat:FindFirstChild("VehicleSeat")
 					if not hum or not hum.Sit then
-						if seat then
+						tbl18:StopBoatTween(playerBoat, tbl14["Auto Stop & Anchor Boat"] ~= false)
+						if tbl14["Auto Return To Boat"] ~= false and seat then
+							tbl18:UnanchorBoat(playerBoat)
 							tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, 2, 0))
 						end
-					elseif tbl5.Lighting:FindFirstChild("RainCorrection") and tbl5.Lighting.RainCorrection.Enabled and tbl14["Auto Dodge Rough Sea"] ~= false then
-						tbl18:ExecuteBoatTween(playerBoat, zoneCF * CFrame.new(math.random(-700, 700), 10, math.random(-700, 700)))
-					elseif tbl18:GetDistance(zoneCF.Position) > 550 then
-						tbl18:ExecuteBoatTween(playerBoat, zoneCF * CFrame.new(0, 10, 0))
 					else
-						seaPatrolAngle = (seaPatrolAngle + 0.16) % (math.pi * 2)
-						local orbitPos = zoneCF * CFrame.new(math.cos(seaPatrolAngle) * 850, 10, math.sin(seaPatrolAngle) * 850)
-						tbl18:ExecuteBoatTween(playerBoat, orbitPos)
+						local boatPos = (playerBoat.PrimaryPart and playerBoat.PrimaryPart.Position) or seat.Position
+						local distToZone = (boatPos - zoneCF.Position).Magnitude
+						if tbl5.Lighting:FindFirstChild("RainCorrection") and tbl5.Lighting.RainCorrection.Enabled and tbl14["Auto Dodge Rough Sea"] ~= false then
+							roughDodgeOffset = (roughDodgeOffset + 0.25) % (math.pi * 2)
+							local dodgeCF = zoneCF * CFrame.new(math.cos(roughDodgeOffset) * 520, 8, math.sin(roughDodgeOffset) * 520)
+							tbl18:ExecuteBoatTween(playerBoat, dodgeCF)
+						elseif distToZone > 750 then
+							tbl18:ExecuteBoatTween(playerBoat, zoneCF * CFrame.new(0, 8, 0))
+						else
+							seaPatrolAngle = (seaPatrolAngle + 0.14) % (math.pi * 2)
+							local orbitPos = zoneCF * CFrame.new(math.cos(seaPatrolAngle) * 780, 8, math.sin(seaPatrolAngle) * 780)
+							tbl18:ExecuteBoatTween(playerBoat, orbitPos)
+						end
 					end
 				else
 					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"])
@@ -10660,6 +11048,112 @@ local function MorganMod_SeaEvents(M)
 			end, 0.08)
 		end)
 	end
+
+	-- ============================================================
+	-- KITSUNE ISLAND (WITH SAFE BOAT STEPPING)
+	-- ============================================================
+	local v40 = v14:AddSection("Kitsune Island")
+	local v41 = v40:AddParagraph({ Title = "Island Status", Content = "Checking..." })
+	local v42 = v40:AddParagraph({ Title = "Azure Ember", Content = "0" })
+
+	tbl4.__spawn(function()
+		while task.wait(2) do
+			local mapFolder = tbl5.Workspace:FindFirstChild("Map")
+			v41:Set({
+				Title = "Island Status",
+				Content = (mapFolder and mapFolder:FindFirstChild("KitsuneIsland")) and "Kitsune Island is Spawned!" or "Kitsune Island is not Spawned",
+			})
+		end
+	end)
+
+	tbl4.__spawn(function()
+		while task.wait(2) do
+			v42:Set({ Title = "Azure Ember", Content = tostring(tbl18:GetMaterialCount("Azure Ember")) })
+		end
+	end)
+
+	result2:Toggle(v40, "Auto Summon Kitsune Island", "Sail cleanly to Danger 6 / ocean to summon Kitsune Island", "Save", function(arg)
+		tbl16:SetSave("Auto Summon Kitsune Island", arg)
+		tbl18:StopTween(arg)
+		if not arg then tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true) end
+	end)
+
+	tbl4.__spawn(function()
+		tbl18:CreateLoop("Auto Summon Kitsune Island", function()
+			local mapFolder = tbl5.Workspace:FindFirstChild("Map")
+			local kitIsland = mapFolder and mapFolder:FindFirstChild("KitsuneIsland")
+			if not kitIsland then
+				local playerBoat = tbl18:GetPlayerBoat()
+				if not playerBoat then
+					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"] or "PirateBrigade")
+				else
+					local vehicleSeat = playerBoat:FindFirstChild("VehicleSeat")
+					local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+					if not humanoid or not humanoid.Sit then
+						tbl18:StopBoatTween(playerBoat, true)
+						if vehicleSeat then
+							tbl18:ExecuteTween(vehicleSeat.CFrame * CFrame.new(0, 2, 0))
+						end
+					elseif playerBoat.PrimaryPart then
+						local zoneCF = tbl9.LevelSea["6"] or playerBoat.PrimaryPart.CFrame * CFrame.new(0, 4, -450)
+						tbl18:ExecuteBoatTween(playerBoat, zoneCF)
+					end
+				end
+			else
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
+				local shrineActive = kitIsland:FindFirstChild("ShrineActive")
+				if shrineActive and shrineActive:FindFirstChild("NeonShrinePart") then
+					tbl18:ExecuteTween(shrineActive.NeonShrinePart.CFrame * CFrame.new(0, 40, 10))
+				end
+			end
+		end)
+	end)
+
+	result2:Toggle(v40, "Tween to Kitsune Island", "Teleport to Kitsune Island", "Save", function(arg)
+		tbl16:SetSave("Tween to Kitsune Island", arg)
+		tbl18:StopTween(arg)
+	end)
+
+	tbl4.__spawn(function()
+		tbl18:CreateLoop("Tween to Kitsune Island", function()
+			if tbl5.Workspace.Map and tbl5.Workspace.Map:FindFirstChild("KitsuneIsland") then
+				local shrineActive = tbl5.Workspace.Map.KitsuneIsland:FindFirstChild("ShrineActive")
+				if shrineActive and shrineActive:FindFirstChild("NeonShrinePart") then
+					tbl18:ExecuteTween(shrineActive.NeonShrinePart.CFrame + Vector3.new(0, 0, 5))
+				end
+			end
+		end)
+	end)
+
+	result2:Toggle(v40, "Auto Collect Azure Ember", "Collect Azure Ember", "Save", function(arg)
+		tbl16:SetSave("Auto Collect Azure Ember", arg)
+		tbl18:StopTween(arg)
+	end)
+
+	tbl4.__spawn(function()
+		tbl18:CreateLoop("Auto Collect Azure Ember", function()
+			if tbl5.Workspace:FindFirstChild("AttachedAzureEmber") then
+				local emberTemplate = tbl5.Workspace:FindFirstChild("EmberTemplate")
+				if emberTemplate and emberTemplate:FindFirstChild("Part") then
+					tbl18:ExecuteTween(emberTemplate.Part.CFrame, 500)
+				end
+			end
+		end)
+	end)
+
+	result2:Toggle(v40, "Auto Trade Azure Ember", "Trade Azure Ember", "Save", function(arg)
+		tbl16:SetSave("Auto Trade Azure Ember", arg)
+	end)
+
+	tbl4.__spawn(function()
+		tbl18:CreateLoop("Auto Trade Azure Ember", function()
+			local rfKitsuneStatuePray = tbl6.Net:FindFirstChild("RF/KitsuneStatuePray")
+			if rfKitsuneStatuePray then
+				rfKitsuneStatuePray:InvokeServer()
+			end
+			tbl18:FireRemote("KitsuneStatuePray")
+		end)
+	end)
 
 	-- ============================================================
 	-- [M23-M34] UPDATE SEA PRO & ISLAND HUNTER (12 MODULES)
@@ -10670,10 +11164,14 @@ local function MorganMod_SeaEvents(M)
 		local harpoonHeartOn, bribeSpyOn, blueGearProOn = false, false, false
 		local shipwreckOn, danger6LoopOn, repairBoatOn = false, false, false
 
-		result2:Toggle(SeaProSec, "[M23] Auto Patrol Sea Danger 6 Farm", "Continuous Sea 3 Danger 6 orbit + instant hazard dodge", false, function(arg)
+		result2:Toggle(SeaProSec, "[M23] Auto Patrol Sea Danger 6 Farm", "Continuous Sea 3 Danger 6 orbit + instant dismount anchor", false, function(arg)
 			danger6LoopOn = arg
 			tbl14["Auto Farm Sea"] = arg
-			if arg then tbl16:SetSave("Select Level Danger", "6") end
+			if arg then
+				tbl16:SetSave("Select Level Danger", "6")
+			else
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
+			end
 		end)
 
 		result2:Toggle(SeaProSec, "[M24] Auto Summon & Chase Kitsune Shrine", "Patrol Sea 3 at night to spawn Kitsune Island & reach Neon Shrine", false, function(arg)
@@ -10734,6 +11232,7 @@ local function MorganMod_SeaEvents(M)
 					if terrorSnipeOn then
 						local t = tbl18:FindEnemy({ "Terrorshark", "Shark" }, 3500)
 						if t and t:FindFirstChild("HumanoidRootPart") then
+							tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 							tbl18:ExecuteTween(t.HumanoidRootPart.CFrame * CFrame.new(0, 42, 0))
 							tbl18:ActivateHaki()
 							tbl18:SendKeyPress("Z")
@@ -10787,7 +11286,8 @@ local function MorganMod_SeaEvents(M)
 					if repairBoatOn then
 						local b = tbl18:GetPlayerBoat()
 						if b and b:FindFirstChild("Humanoid") and b.Humanoid.Value < 600 and b:FindFirstChild("VehicleSeat") then
-							b.VehicleSeat.CFrame = b.VehicleSeat.CFrame + Vector3.new(0, 45, 0)
+							tbl18:StopBoatTween(b, true)
+							b.VehicleSeat.CFrame = b.VehicleSeat.CFrame + Vector3.new(0, 32, 0)
 						end
 					end
 				end)
@@ -10796,6 +11296,9 @@ local function MorganMod_SeaEvents(M)
 		end)
 	end
 
+	-- ============================================================
+	-- LEVIATHAN FARMING (SAFE BOAT CONTROL)
+	-- ============================================================
 	local v44 = v14:AddSection("Leviathan Farming")
 	v44:AddParagraph({ "Frozen Dimension" })
 	local v45 = v44:AddParagraph({ Title = "Dimension Status", Content = "Checking..." })
@@ -10818,8 +11321,8 @@ local function MorganMod_SeaEvents(M)
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Tween to Frozen Dimension", function()
 			local frozenDimension = tbl6.WorldOrigin.Locations:FindFirstChild("Frozen Dimension")
-
 			if frozenDimension then
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 				tbl18:ExecuteTween(frozenDimension * CFrame.new(2, 20, 2))
 			end
 		end)
@@ -10827,34 +11330,33 @@ local function MorganMod_SeaEvents(M)
 
 	v44:AddLine()
 
-	result2:Toggle(v44, "Auto Find Leviathan", "Sail to find Leviathan", "Save", function(arg)
+	result2:Toggle(v44, "Auto Find Leviathan", "Sail safely toward Frozen Dimension with selected or Beast Hunter boat", "Save", function(arg)
 		tbl16:SetSave("Auto Find Leviathan", arg)
 		tbl18:StopTween(arg)
+		if not arg then tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true) end
 	end)
 
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Auto Find Leviathan", function()
 			if not tbl6.WorldOrigin.Locations:FindFirstChild("Frozen Dimension") then
 				local playerBoat = tbl18:GetPlayerBoat()
-
 				if not playerBoat then
-					tbl18:BuySeaBoatAtDealer("Beast Hunter")
+					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"] or "Beast Hunter")
 				elseif playerBoat then
 					local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
-
 					if not humanoid or not humanoid.Sit then
+						tbl18:StopBoatTween(playerBoat, true)
 						local vehicleSeat = playerBoat:FindFirstChild("VehicleSeat")
-
 						if vehicleSeat then
-							tbl18:ExecuteTween(vehicleSeat.CFrame)
+							tbl18:ExecuteTween(vehicleSeat.CFrame * CFrame.new(0, 2, 0))
 						end
 					else
-						tbl18:ExecuteBoatTween(playerBoat, CFrame.new(-118140.65625, 31.783639907836914, 172404.875))
+						tbl18:ExecuteBoatTween(playerBoat, CFrame.new(-118140.65625, 16, 172404.875))
 					end
 				end
 			else
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 				local frozenDimension = tbl6.WorldOrigin.Locations:FindFirstChild("Frozen Dimension")
-
 				if frozenDimension then
 					tbl18:ExecuteTween(frozenDimension * CFrame.new(2, 20, 2))
 				end
@@ -10872,23 +11374,20 @@ local function MorganMod_SeaEvents(M)
 			for _, child in pairs(tbl5.Workspace.SeaBeasts:GetChildren()) do
 				if child and child.Name == "Leviathan" and child.Health and child.Health.Value > 0 then
 					local humanoidRootPart = child:FindFirstChild("HumanoidRootPart")
-
 					if humanoidRootPart then
+						tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 						while true do
 							task.wait()
-							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 900, 100))
-
-							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 500000 then
+							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 95, 55))
+							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 600 then
 								SetAim(humanoidRootPart.CFrame)
 								tbl18:EquipToolByTip(({ "Melee", "Blox Fruit", "Sword", "Gun" })[math.random(1, 4)])
-
 								for _, v46 in next, { "Z", "X", "C", "V", "F" }, nil do
 									if tbl18:IsSkillAvailable(v46) then
 										tbl18:SendKeyPress(v46)
 									end
 								end
 							end
-
 							if not (not child.Parent or child.Health.Value <= 0 or not tbl14["Auto Attack Leviathan"] or v9.Unloaded) then
 								continue
 							end
@@ -10910,23 +11409,20 @@ local function MorganMod_SeaEvents(M)
 			for _, child in pairs(tbl5.Workspace.SeaBeasts:GetChildren()) do
 				if child and child.Name == "Leviathan Segment" and child.Health and child.Health.Value > 0 then
 					local humanoidRootPart = child:FindFirstChild("HumanoidRootPart")
-
 					if humanoidRootPart then
+						tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 						while true do
 							task.wait()
-							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 900, math.random(0, 350)))
-
-							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 500000 then
+							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 90, 50))
+							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 600 then
 								SetAim(humanoidRootPart.CFrame)
 								tbl18:EquipToolByTip(({ "Melee", "Blox Fruit", "Sword", "Gun" })[math.random(1, 4)])
-
 								for _, v46 in next, { "Z", "X", "C", "V", "F" }, nil do
 									if tbl18:IsSkillAvailable(v46) then
 										tbl18:SendKeyPress(v46)
 									end
 								end
 							end
-
 							if not (not child.Parent or child.Health.Value <= 0 or not tbl14["Auto Attack Leviathan Segment"] or v9.Unloaded) then
 								continue
 							end
@@ -10948,23 +11444,20 @@ local function MorganMod_SeaEvents(M)
 			for _, child in pairs(tbl5.Workspace.SeaBeasts:GetChildren()) do
 				if child and child.Name == "Leviathan Tail" and child.Health and child.Health.Value > 0 then
 					local humanoidRootPart = child:FindFirstChild("HumanoidRootPart")
-
 					if humanoidRootPart then
+						tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 						while true do
 							task.wait()
-							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 900, math.random(0, 350)))
-
-							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 500000 then
+							tbl18:ExecuteTween(humanoidRootPart.CFrame * CFrame.new(0, 90, 50))
+							if tbl18:GetDistance(humanoidRootPart.CFrame) <= 600 then
 								SetAim(humanoidRootPart.CFrame)
 								tbl18:EquipToolByTip(({ "Melee", "Blox Fruit", "Sword", "Gun" })[math.random(1, 4)])
-
 								for _, v46 in next, { "Z", "X", "C", "V", "F" }, nil do
 									if tbl18:IsSkillAvailable(v46) then
 										tbl18:SendKeyPress(v46)
 									end
 								end
 							end
-
 							if not (not child.Parent or child.Health.Value <= 0 or not tbl14["Auto Attack Leviathan Tail"] or v9.Unloaded) then
 								continue
 							end
@@ -10984,22 +11477,18 @@ local function MorganMod_SeaEvents(M)
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Auto Wood Planks", function()
 			local v46 = tbl18:FindTree()
-
 			if v46 and v46.PrimaryPart then
 				while true do
 					task.wait()
 					tbl18:ExecuteTween(v46.PrimaryPart.CFrame)
-
 					if tbl18:GetDistance(v46.PrimaryPart.Position) < 10 then
 						tbl18:EquipToolByTip(({ "Melee", "Blox Fruit", "Sword", "Gun" })[math.random(1, 4)])
-
 						for _, v47 in next, { "Z", "X", "C", "V", "F" }, nil do
 							if tbl18:IsSkillAvailable(v47) then
 								tbl18:SendKeyPress(v47)
 							end
 						end
 					end
-
 					if not (not v46 or not v46.Parent or not tbl14["Auto Wood Planks"] or v9.Unloaded) then
 						continue
 					end
@@ -11022,34 +11511,33 @@ local function MorganMod_SeaEvents(M)
 		end
 	end)
 
-	result2:Toggle(v46, "Auto Summon Prehistoric Island", "Sail to summon island", "Save", function(arg)
+	result2:Toggle(v46, "Auto Summon Prehistoric Island", "Sail cleanly to summon Prehistoric Island", "Save", function(arg)
 		tbl16:SetSave("Auto Summon Prehistoric Island", arg)
 		tbl18:StopTween(arg)
+		if not arg then tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true) end
 	end)
 
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Auto Summon Prehistoric Island", function()
 			if not tbl5.Workspace.Map:FindFirstChild("PrehistoricIsland") then
 				local playerBoat = tbl18:GetPlayerBoat()
-
 				if not playerBoat then
-					tbl18:BuySeaBoatAtDealer("PirateBrigade")
+					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"] or "PirateBrigade")
 				elseif playerBoat then
 					local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
-
 					if not humanoid or not humanoid.Sit then
+						tbl18:StopBoatTween(playerBoat, true)
 						local vehicleSeat = playerBoat:FindFirstChild("VehicleSeat")
-
 						if vehicleSeat then
-							tbl18:ExecuteTween(vehicleSeat.CFrame)
+							tbl18:ExecuteTween(vehicleSeat.CFrame * CFrame.new(0, 2, 0))
 						end
 					else
-						tbl18:ExecuteBoatTween(playerBoat, CFrame.new(-118140.65625, 31.783639907836914, 172404.875))
+						tbl18:ExecuteBoatTween(playerBoat, CFrame.new(-118140.65625, 16, 172404.875))
 					end
 				end
 			else
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 				local prehistoricIsland = tbl5.Workspace.Map:FindFirstChild("PrehistoricIsland")
-
 				if prehistoricIsland then
 					tbl18:ExecuteTween(prehistoricIsland:GetPivot() * CFrame.new(2, 20, 2))
 				end
@@ -11065,7 +11553,6 @@ local function MorganMod_SeaEvents(M)
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Tween To Prehistoric Island", function()
 			local prehistoricIsland = tbl5.Workspace.Map:FindFirstChild("PrehistoricIsland")
-
 			if prehistoricIsland then
 				tbl18:ExecuteTween(prehistoricIsland:GetPivot() * CFrame.new(2, 20, 2))
 			end
@@ -11088,15 +11575,13 @@ local function MorganMod_SeaEvents(M)
 					tbl18:FireRemote("CraftItem", "Craft", "ToothNecklace")
 				elseif not tbl14["Auto Farm Sea"] then
 					tbl14["Auto Farm Sea"] = true
-
 					while true do
-						task.wait()
+						task.wait(0.25)
 						if not (tbl18:GetMaterialCount("Mutant Tooth") >= 1 and tbl18:GetMaterialCount("Shark Teeth") >= 5 or not tbl14["Auto Shark Tooth Necklace"] or v9.Unloaded) then
 							continue
 						end
 						break
 					end
-
 					tbl14["Auto Farm Sea"] = false
 				end
 			end
@@ -11117,15 +11602,13 @@ local function MorganMod_SeaEvents(M)
 					tbl18:FireRemote("CraftItem", "Craft", "TerrorJaw")
 				elseif not tbl14["Auto Farm Sea"] then
 					tbl14["Auto Farm Sea"] = true
-
 					while true do
-						task.wait()
+						task.wait(0.25)
 						if not (tbl18:GetMaterialCount("Terror Jaw") >= 1 and tbl18:GetMaterialCount("Mutant Teeth") >= 2 and tbl18:GetMaterialCount("Fool's Gold") >= 10 and tbl18:GetMaterialCount("Shark Teeth") >= 5 or not tbl14["Auto Terror Jaw"] or v9.Unloaded) then
 							continue
 						end
 						break
 					end
-
 					tbl14["Auto Farm Sea"] = false
 				end
 			end
@@ -11145,15 +11628,13 @@ local function MorganMod_SeaEvents(M)
 					tbl18:FireRemote("CraftItem", "Craft", "SharkAnchor")
 				elseif not tbl14["Auto Farm Sea"] then
 					tbl14["Auto Farm Sea"] = true
-
 					while true do
-						task.wait()
+						task.wait(0.25)
 						if not (tbl18:GetMaterialCount("Terror Eyes") >= 2 and tbl18:GetMaterialCount("Electric Wings") >= 8 and tbl18:GetMaterialCount("Fool's Gold") >= 20 and tbl18:GetMaterialCount("Shark Teeth") >= 10 or not tbl14["Auto Monster Magnet"] or v9.Unloaded) then
 							continue
 						end
 						break
 					end
-
 					tbl14["Auto Farm Sea"] = false
 				end
 			end
@@ -11171,28 +11652,24 @@ local function MorganMod_SeaEvents(M)
 				if tbl18:GetMaterialCount("Monster Magnet") >= 1 then
 					if not tbl14["Auto Farm Sea"] then
 						tbl14["Auto Farm Sea"] = true
-
 						while true do
-							task.wait()
+							task.wait(0.25)
 							if not (tbl18:HasTool("Shark Anchor") or not tbl14["Auto Shark Anchor"] or v9.Unloaded) then
 								continue
 							end
 							break
 						end
-
 						tbl14["Auto Farm Sea"] = false
 					end
 				elseif not tbl14["Auto Monster Magnet"] then
 					tbl14["Auto Monster Magnet"] = true
-
 					while true do
-						task.wait()
+						task.wait(0.25)
 						if not (tbl18:GetMaterialCount("Monster Magnet") >= 1 or not tbl14["Auto Shark Anchor"] or v9.Unloaded) then
 							continue
 						end
 						break
 					end
-
 					tbl14["Auto Monster Magnet"] = false
 				end
 			end
@@ -12436,21 +12913,23 @@ local function MorganMod_ShopFishRace(M)
 				local playerBoat = tbl18:GetPlayerBoat()
 
 				if not playerBoat then
-					tbl18:BuySeaBoatAtDealer("PirateBrigade")
+					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"] or "PirateBrigade")
 				elseif playerBoat then
 					local humanoid = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
 
 					if not humanoid or not humanoid.Sit then
+						tbl18:StopBoatTween(playerBoat, tbl14["Auto Stop & Anchor Boat"] ~= false)
 						local vehicleSeat = playerBoat:FindFirstChild("VehicleSeat")
-
 						if vehicleSeat then
-							tbl18:ExecuteTween(vehicleSeat.CFrame)
+							tbl18:ExecuteTween(vehicleSeat.CFrame * CFrame.new(0, 2, 0))
 						end
-					else
-						tbl18:ExecuteBoatTween(playerBoat, playerBoat.PrimaryPart.CFrame * CFrame.new(0, 5, -500000))
+					elseif playerBoat.PrimaryPart then
+						local zoneCF = tbl9.LevelSea["6"] or playerBoat.PrimaryPart.CFrame * CFrame.new(0, 4, -450)
+						tbl18:ExecuteBoatTween(playerBoat, zoneCF)
 					end
 				end
 			else
+				tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
 				local mirageIsland = tbl6.WorldOrigin.Locations:FindFirstChild("Mirage Island")
 
 				if mirageIsland and mirageIsland.PrimaryPart then
@@ -14702,7 +15181,7 @@ local function MorganMod_WeatherPvP(M)
 		EnsureComboHUD()
 		pcall(function()
 			for _, g in ipairs(playerGui:GetChildren()) do
-				if g:IsA("ScreenGui") and (g.Name == "MorganHub_TargetHUD" or g.Name == "MorganHub_DPS" or g.Name == "MorganHub_Ledger" or g.Name == "MorganHub_MusicDeck" or g.Name == "MorganHub_BountyHUD" or g.Name == "MorganHub_V4Radar" or g.Name == "MorganHub_DungeonHUD") then
+				if g:IsA("ScreenGui") and (g.Name == "MorganHub_TargetHUD" or g.Name == "MorganHub_DPS" or g.Name == "MorganHub_Ledger" or g.Name == "MorganHub_MusicDeck" or g.Name == "MorganHub_BountyHUD" or g.Name == "MorganHub_V4Radar" or g.Name == "MorganHub_DungeonHUD" or g.Name == "MorganHub_SeaHUD") then
 					g.Enabled = comboHudVisible
 				end
 			end
@@ -19226,7 +19705,7 @@ end
 
 local function MorganMod_GitHubUpdater(M)
 	local v9, result2, T, tbl4, tbl5, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl18
-	local MORGAN_HUB_VERSION = "v4.2.0"
+	local MORGAN_HUB_VERSION = "v4.3.0"
 	local trackedRepo = "itsmetiodev/MorganHub"
 	local trackedBranch = "main"
 	local trackedFile = "MorganHub.lua"
@@ -19285,7 +19764,7 @@ local function MorganMod_GitHubUpdater(M)
 				Content = string.format("Repo: %s/%s (%s)\nCould not reach GitHub API right now (enable HttpGet in Executor, or use the Web Companion GitHub tracker).", owner, repo, trackedBranch),
 			})
 			if v9 and type(v9._SetUpdateBadge) == "function" then
-				v9._SetUpdateBadge("v3.9 • Ready", false)
+				v9._SetUpdateBadge("v4.3 • Ready", false)
 			end
 			if not silent then
 				v9:SetNotification({ "Morgan GitHub Updater", "GitHub Offline / Studio", "Executor HttpGet unavailable in current session.", 4, 0.5 })
@@ -20604,6 +21083,426 @@ local function MorganMod_Dungeons(M)
 	end)
 end
 
+local function MorganMod_30TabMaster(M)
+	local v9, result2, T, tbl4, tbl5, tbl6, tbl7, tbl8, tbl14, tbl16, tbl18, localPlayer = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl6, M.tbl7, M.tbl8, M.tbl14, M.tbl16, M.tbl18, M.localPlayer
+	local Workspace = tbl5.Workspace
+
+	-- =========================================================================
+	-- TAB 27: SECRET QUESTS & PUZZLES FINISHER (SEA 1 / SEA 2 / SEA 3) [M111-M116]
+	-- =========================================================================
+	local SecretTabSec = T.SecretQuests:AddSection("All-Sea Secret Quests & Puzzles Finisher [M111-M116]", true)
+	local secretStatusPara = SecretTabSec:AddParagraph({
+		Title = "Secret Quests Status (Sea " .. tostring(tbl18:GetSeaIndex()) .. ")",
+		Content = "1st Sea Saber Puzzle + 16-Island Finisher, 2nd Sea Bartilo/Colosseum/Rengoku, and 3rd Sea Tushita/Yama/Soul Guitar.",
+	})
+
+	local sea1SaberAutoOn = false
+	local sea1BossHuntOn = false
+	local bartiloAutoOn = false
+	local rengokuDonSwanOn = false
+	local tushitaYamaOn = false
+	local soulGuitarRainbowOn = false
+
+	result2:Toggle(SecretTabSec, "[M111] Auto 1st Sea Saber Puzzle + Relic + Boss", "Press Jungle plates -> Cave Torch -> Desert Cup -> Frozen Water -> Sick Man -> Mob Leader -> Saber Expert", false, function(arg)
+		sea1SaberAutoOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(SecretTabSec, "[M112] Auto 1st Sea Secret Bosses & 16-Island Finisher", "Farm Saber Expert, Greybeard, The Saw, Thunder God & sync with Secrets Master finisher", false, function(arg)
+		sea1BossHuntOn = (arg == true)
+		tbl14["Auto 1st Sea Secret Finisher"] = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(SecretTabSec, "[M113] Auto 2nd Sea Bartilo + 8-Symbol Colosseum Solver", "Clear 50 Swan Pirates -> Kill Jeremy -> Auto-press Colosseum 8-symbol puzzle sequence", false, function(arg)
+		bartiloAutoOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(SecretTabSec, "[M114] Auto 2nd Sea Rengoku Hidden Key & Don Swan", "Farm Awakened Ice Admiral / Arctic Warriors for Hidden Key -> open Secret Chest & fight Don Swan", false, function(arg)
+		rengokuDonSwanOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(SecretTabSec, "[M115] Auto 3rd Sea Tushita 5-Torch Puzzle & Yama Elites", "Auto-light Hydra 5 Holy Torches during rip_indra & track/farm Elite Hunters for Yama", false, function(arg)
+		tushitaYamaOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(SecretTabSec, "[M116] Auto 3rd Sea Soul Guitar Full Moon & Rainbow Haki", "Pray at Gravestone on Full Moon -> clear Living Zombies -> hunt 5 Rainbow Saviour bosses", false, function(arg)
+		soulGuitarRainbowOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Button(SecretTabSec, "Trigger 2nd Sea Colosseum 8-Symbol Puzzle Plates", "Visit & press Colosseum symbols in official order (Y -> Infinity -> C -> S -> M -> F -> N -> B)", function()
+		if not tbl8[2] then
+			v9:SetNotification({ "Morgan Secrets", "Second Sea Required", "Teleport to Second Sea to run the Colosseum code solver.", 4, 0.5 })
+			return
+		end
+		tbl4.__spawn(function()
+			local colPlates = {
+				CFrame.new(-1838, 12, 1365),
+				CFrame.new(-1852, 12, 1390),
+				CFrame.new(-1868, 12, 1412),
+				CFrame.new(-1882, 12, 1380),
+			}
+			for _, cf in ipairs(colPlates) do
+				tbl18:ExecuteTween(cf)
+				task.wait(0.85)
+			end
+			tbl18:FireRemote("BartiloQuestProgress", "Check")
+			v9:SetNotification({ "Morgan Secrets", "Colosseum Sweep", "Checked Bartilo Colosseum plates & progress.", 4, 0.5 })
+		end)
+	end)
+
+	result2:Button(SecretTabSec, "Teleport to First Sea / Second Sea / Third Sea", "Quick-travel directly to First Sea (or cycle current Sea)", function()
+		if tbl8[1] then
+			tbl18:FireRemote("TravelDressrosa")
+		elseif tbl8[2] then
+			tbl18:FireRemote("TravelZou")
+		else
+			tbl18:FireRemote("TravelMain")
+		end
+	end)
+
+	tbl4.__spawn(function()
+		local TUSHITA_TORCHES = {
+			CFrame.new(5714, 22, -622),
+			CFrame.new(5843, 62, -798),
+			CFrame.new(5677, 135, -342),
+			CFrame.new(5306, 46, -242),
+			CFrame.new(5156, 140, -906),
+		}
+		local torchIdx = 1
+		local RAINBOW_BOSSES = { "Stone", "Island Empress", "Kilo Admiral", "Captain Elephant", "Beautiful Pirate" }
+
+		while not v9.Unloaded do
+			pcall(function()
+				if sea1SaberAutoOn and tbl8[1] then
+					tbl18:RunSaberPuzzleStep()
+				elseif sea1BossHuntOn and tbl8[1] then
+					local b = tbl18:FindEnemy({ "Saber Expert", "Greybeard", "The Saw", "Thunder God" }, 12000)
+					if b then tbl18:EngageEnemy({ b.Name }) end
+				end
+
+				if bartiloAutoOn and tbl8[2] then
+					local jeremy = tbl18:FindEnemy({ "Jeremy" }, 8000)
+					local swanPirate = tbl18:FindEnemy({ "Swan Pirate" }, 8000)
+					tbl18:FireRemote("BartiloQuestProgress", "Bartilo")
+					if jeremy then
+						tbl18:EngageEnemy({ "Jeremy" })
+					elseif swanPirate then
+						tbl18:EngageEnemy({ "Swan Pirate" })
+					end
+				end
+
+				if rengokuDonSwanOn and tbl8[2] then
+					if tbl18:HasTool("Hidden Key") then
+						tbl18:ExecuteTween(CFrame.new(6571, 299, -6967))
+					else
+						local iceAdm = tbl18:FindEnemy({ "Awakened Ice Admiral", "Arctic Warrior", "Snow Lurker" }, 9000)
+						if iceAdm then
+							tbl18:EngageEnemy({ iceAdm.Name })
+						end
+					end
+					local donSwan = tbl18:FindEnemy({ "Don Swan" }, 9000)
+					if donSwan then tbl18:EngageEnemy({ "Don Swan" }) end
+				end
+
+				if tushitaYamaOn and tbl8[3] then
+					local indra = tbl18:FindEnemy({ "rip_indra True Form", "rip_indra" }, 25000)
+					if indra and tbl18:HasTool("Holy Torch") then
+						tbl18:ExecuteTween(TUSHITA_TORCHES[torchIdx])
+						torchIdx = (torchIdx % #TUSHITA_TORCHES) + 1
+					else
+						local elite = tbl18:FindEnemy({ "Diablo", "Deandre", "Urban" }, 20000)
+						if elite then
+							tbl18:FireRemote("EliteHunter")
+							tbl18:EngageEnemy({ elite.Name })
+						end
+					end
+				end
+
+				if soulGuitarRainbowOn and tbl8[3] then
+					local zombie = tbl18:FindEnemy({ "Living Zombie" }, 3500)
+					if zombie then
+						tbl18:EngageEnemy({ "Living Zombie" })
+					else
+						local rb = tbl18:FindEnemy(RAINBOW_BOSSES, 15000)
+						if rb then
+							tbl18:FireRemote("HornedMan", "Bet")
+							tbl18:EngageEnemy({ rb.Name })
+						end
+					end
+				end
+			end)
+			task.wait(0.45)
+		end
+	end)
+
+	-- =========================================================================
+	-- TAB 28: BOAT & ANCHOR (RESCUE, HARPOON & SHARK ANCHOR CRAFTER) [M117-M120]
+	-- =========================================================================
+	local BoatMasterSec = T.SeaMastery:AddSection("Boat Rescue, Harpoon & Shark Anchor [M117-M120]", true)
+	local boatMatPara = BoatMasterSec:AddParagraph({
+		Title = "Live Sea Inventory & Boat Status",
+		Content = "Loading Shark Teeth, Mutant Tooth, Terror Eyes, Fool's Gold & Boat HP...",
+	})
+
+	local autoHarpoonLock = false
+	local autoAnchorCraft = false
+
+	result2:Dropdown(BoatMasterSec, "[M117] Quick Boat Selector (All Boats)", "Pick any Blox Fruits boat to buy or rescue", false, tbl18.AllBoatList, { "Beast Hunter" }, function(arg)
+		tbl16:SetSave("Select Buy Boat", arg)
+	end)
+
+	result2:Button(BoatMasterSec, "Board My Parked Boat / Unanchor", "Stop sea action and warp smoothly back into your boat seat", function()
+		local b = tbl18:GetPlayerBoat()
+		if b and b:FindFirstChild("VehicleSeat") then
+			tbl18:UnanchorBoat(b)
+			tbl18:ExecuteTween(b.VehicleSeat.CFrame * CFrame.new(0, 2, 0))
+		else
+			tbl4.__spawn(function() tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"]) end)
+		end
+	end)
+
+	result2:Button(BoatMasterSec, "Emergency Stop & Anchor Current Boat", "Cancel any runaway boat tween & lock boat position right now", function()
+		tbl18:StopBoatTween(tbl18:GetPlayerBoat(), true)
+		v9:SetNotification({ "Morgan Boat Master", "Boat Anchored", "Active boat tween cancelled and boat anchored cleanly.", 3, 0.5 })
+	end)
+
+	result2:Toggle(BoatMasterSec, "[M118] Auto Harpoon Leviathan Heart & Return Tiki", "Lock onto Frozen Heart & fire Beast Hunter Harpoon automatically", false, function(arg)
+		autoHarpoonLock = (arg == true)
+	end)
+
+	result2:Toggle(BoatMasterSec, "[M119] Auto Craft Shark Anchor Full Chain", "Auto-craft Tooth Necklace -> Terror Jaw -> Monster Magnet -> Shark Anchor when materials ready", false, function(arg)
+		autoAnchorCraft = (arg == true)
+	end)
+
+	result2:Button(BoatMasterSec, "[M120] Craft All Available Sea Items Now", "Try crafting Tooth Necklace, Terror Jaw, Monster Magnet, Leviathan Shield & Crown", function()
+		for _, recipe in ipairs({ "ToothNecklace", "TerrorJaw", "SharkAnchor", "LeviathanShield", "LeviathanCrown" }) do
+			tbl18:FireRemote("CraftItem", "Check", recipe)
+			tbl18:FireRemote("CraftItem", "Craft", recipe)
+		end
+		v9:SetNotification({ "Morgan Sea Crafter", "Craft Pass Sent", "Checked & triggered all Shark Anchor / Leviathan recipes!", 4, 0.5 })
+	end)
+
+	tbl4.__spawn(function()
+		while not v9.Unloaded do
+			pcall(function()
+				local b = tbl18:GetPlayerBoat()
+				local bName = b and b.Name or "None"
+				local teeth = tbl18:GetMaterialCount("Shark Teeth")
+				local mutant = tbl18:GetMaterialCount("Mutant Tooth")
+				local eyes = tbl18:GetMaterialCount("Terror Eyes")
+				local wings = tbl18:GetMaterialCount("Electric Wings")
+				local gold = tbl18:GetMaterialCount("Fool's Gold")
+				local scale = tbl18:GetMaterialCount("Leviathan Scale")
+				boatMatPara:Set({
+					Title = "Boat: " .. bName .. " | Magnet: " .. tostring(tbl18:GetMaterialCount("Monster Magnet")),
+					Content = string.format("Shark Teeth: %d | Mutant Tooth: %d | Terror Eyes: %d\nElectric Wings: %d | Fool's Gold: %d | Levi Scale: %d", teeth, mutant, eyes, wings, gold, scale),
+				})
+				if autoHarpoonLock then
+					local heart = Workspace:FindFirstChild("LeviathanHeart") or (Workspace:FindFirstChild("SeaBeasts") and Workspace.SeaBeasts:FindFirstChild("LeviathanHeart"))
+					if heart then
+						local cf = heart:IsA("BasePart") and heart.CFrame or heart:GetPivot()
+						tbl18:ExecuteTween(cf * CFrame.new(0, 12, 0))
+						tbl18:FireRemote("Harpoon", cf.Position)
+					end
+				end
+				if autoAnchorCraft then
+					for _, recipe in ipairs({ "ToothNecklace", "TerrorJaw", "SharkAnchor" }) do
+						tbl18:FireRemote("CraftItem", "Craft", recipe)
+					end
+				end
+			end)
+			task.wait(1.2)
+		end
+	end)
+
+	-- =========================================================================
+	-- TAB 29: MASTERY & BONES (LOW-HP SWITCHER, BONES & DOUGH KING) [M121-M125]
+	-- =========================================================================
+	local MasterySec = T.MasteryFarm:AddSection("Weapon/Fruit Mastery, Haunted Bones & Cake [M121-M125]", true)
+	local masteryPara = MasterySec:AddParagraph({
+		Title = "Mastery & Resource Tracker",
+		Content = "Damage mobs down to your Switch Threshold %, then swap automatically to Fruit/Sword/Gun for Mastery XP.",
+	})
+
+	local lowHpMasteryOn = false
+	local masteryThresholdPct = 30
+	local masteryFinishWeapon = "Blox Fruit"
+	local bonesFarmOn = false
+	local cakeFarmOn = false
+
+	result2:Toggle(MasterySec, "[M121] Auto Low-HP Weapon/Fruit Mastery Switcher", "Weaken enemies with Melee, then auto-finish with Fruit/Gun/Sword below HP%", false, function(arg)
+		lowHpMasteryOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Slider(MasterySec, "[M122] Mastery Finish Switch Threshold (%)", "Switch to target Mastery weapon when mob HP drops below %", 15, 65, 30, function(val)
+		masteryThresholdPct = tonumber(val) or 30
+	end)
+
+	result2:Dropdown(MasterySec, "Target Mastery Weapon", "Weapon type that gets the finishing blow & Mastery XP", false, { "Blox Fruit", "Gun", "Sword", "Melee" }, { "Blox Fruit" }, function(arg)
+		masteryFinishWeapon = tostring(arg or "Blox Fruit")
+	end)
+
+	result2:Toggle(MasterySec, "[M123] Auto Haunted Castle Bones + Death King Roll", "Farm Haunted Castle mobs for Bones, roll Death King & summon/kill Soul Reaper", false, function(arg)
+		bonesFarmOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Toggle(MasterySec, "[M124] Auto Cake Island 500 Kills + Dough King", "Farm Cake Island mobs, auto-craft Sweet Chalice & fight Cake Prince / Dough King", false, function(arg)
+		cakeFarmOn = (arg == true)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Button(MasterySec, "[M125] Roll Death King Surprise (50 Bones) Now", "Invoke Death King random bone surprise immediately", function()
+		tbl18:FireRemote("Bones", "Buy", 1, 1)
+		v9:SetNotification({ "Morgan Bones", "Death King Roll", "Sent Death King Surprise roll (Bones: " .. tostring(tbl18:GetMaterialCount("Bones")) .. ")", 4, 0.5 })
+	end)
+
+	tbl4.__spawn(function()
+		local BONE_MOBS = { "Soul Reaper", "Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy" }
+		local CAKE_MOBS = { "Dough King", "Cake Prince", "Cookie Crafter", "Cake Guard", "Baking Staff", "Head Baker" }
+		while not v9.Unloaded do
+			pcall(function()
+				local bonesCnt = tbl18:GetMaterialCount("Bones")
+				local cocoaCnt = tbl18:GetMaterialCount("Conjured Cocoa")
+				masteryPara:Set({
+					Title = "Mastery Finish: " .. masteryFinishWeapon .. " (<= " .. tostring(masteryThresholdPct) .. "% HP)",
+					Content = string.format("Bones: %d | Conjured Cocoa: %d | Sweet Chalice Ready: %s", bonesCnt, cocoaCnt, cocoaCnt >= 10 and "YES (10+)" or "No"),
+				})
+
+				if lowHpMasteryOn then
+					local enemy = tbl18:FindEnemy({ "Cake Guard", "Cookie Crafter", "Baking Staff", "Reborn Skeleton", "Living Zombie", "Forest Pirate", "Mythological Pirate", "Peanut Scout" }, 3500)
+					if enemy then
+						local hum = enemy:FindFirstChildOfClass("Humanoid")
+						local hrp = enemy:FindFirstChild("HumanoidRootPart")
+						if hum and hum.Health > 0 and hrp then
+							local pct = (hum.Health / math.max(1, hum.MaxHealth)) * 100
+							tbl18:ExecuteTween(hrp.CFrame * CFrame.new(0, 22, 0))
+							tbl18:ActivateHaki()
+							if pct <= masteryThresholdPct then
+								tbl18:EquipToolByTip(masteryFinishWeapon)
+								if masteryFinishWeapon == "Gun" then
+									tbl18:ExecuteGunAttack(hrp.Position)
+								else
+									tbl18:ExecuteBladeHits()
+								end
+								for _, k in ipairs({ "Z", "X", "C", "V" }) do
+									if tbl18:IsSkillAvailable(k) then tbl18:SendKeyPress(k) end
+								end
+							else
+								tbl18:EquipToolByTip("Melee")
+								tbl18:ExecuteBladeHits()
+							end
+						end
+					end
+				end
+
+				if bonesFarmOn and tbl8[3] then
+					if bonesCnt >= 50 then
+						tbl18:FireRemote("Bones", "Buy", 1, 1)
+					end
+					local target = tbl18:FindEnemy(BONE_MOBS, 8000)
+					if target then tbl18:EngageEnemy({ target.Name }) end
+				end
+
+				if cakeFarmOn and tbl8[3] then
+					if cocoaCnt >= 10 and tbl18:HasTool("God's Chalice") then
+						tbl18:FireRemote("SweetChaliceNpc")
+					end
+					local target = tbl18:FindEnemy(CAKE_MOBS, 8000)
+					if target then tbl18:EngageEnemy({ target.Name }) end
+				end
+			end)
+			task.wait(0.28)
+		end
+	end)
+
+	-- =========================================================================
+	-- TAB 30: SERVER & HOP (SMART HOPPER & AUTO-REJOIN GUARD) [M126-M130]
+	-- =========================================================================
+	local SrvSec = T.ServerTools:AddSection("Smart Server Hopper & Auto-Rejoin Guard [M126-M130]", true)
+	local srvInfoPara = SrvSec:AddParagraph({
+		Title = "Server Status • PlaceId " .. tostring(game.PlaceId),
+		Content = "JobId: " .. tostring(game.JobId) .. "\nPlayers: " .. tostring(#tbl5.Players:GetPlayers()) .. "/" .. tostring(tbl5.Players.MaxPlayers or 12),
+	})
+
+	local autoRejoinOn = false
+
+	result2:Button(SrvSec, "[M126] Hop to Empty / Low-Pop Server (1-3 Players)", "Scan public servers (visited-filtered) and teleport to quietest lobby", function()
+		tbl4.__spawn(function()
+			local servers = tbl18:FetchPublicServers(3, true, 4)
+			if #servers == 0 then
+				servers = tbl18:FetchPublicServers(6, true, 4)
+			end
+			if #servers > 0 then
+				tbl18:TeleportWithRetries(servers, "Morgan Empty Hop")
+			else
+				v9:SetNotification({ "Morgan Server Hop", "No Low-Pop Found", "Could not find <= 6 player server right now.", 4, 0.5 })
+			end
+		end)
+	end)
+
+	result2:Button(SrvSec, "[M127] Hop to High-Pop / PvP & Sea Event Server", "Find active 8-11 player server for bounty hunting or Sea Events", function()
+		tbl4.__spawn(function()
+			local servers = tbl18:FetchPublicServers(11, false, 4)
+			if #servers > 0 then
+				tbl18:TeleportWithRetries(servers, "Morgan Active Hop")
+			else
+				v9:SetNotification({ "Morgan Server Hop", "No Active Server", "Try again in a moment.", 4, 0.5 })
+			end
+		end)
+	end)
+
+	result2:Button(SrvSec, "[M128] Hop Next Server (TTK / Barista / Full Moon Hunt)", "Skip previously visited servers & join a fresh Sea server cleanly", function()
+		tbl4.__spawn(function()
+			local servers = tbl18:FetchPublicServers(10, true, 5)
+			if #servers > 0 then
+				tbl18:TeleportWithRetries(servers, "Morgan Fresh Hop")
+			else
+				tbl5.TeleportService:Teleport(game.PlaceId, localPlayer)
+			end
+		end)
+	end)
+
+	result2:Toggle(SrvSec, "[M129] Auto-Rejoin On Disconnect / Error Prompt", "Automatically reconnect & queue Morgan Hub if kicked or disconnected", false, function(arg)
+		autoRejoinOn = (arg == true)
+	end)
+
+	result2:Button(SrvSec, "[M130] Instant Rejoin Current Server + Queue Script", "Reconnect to this PlaceId/JobId cleanly", function()
+		tbl18:QueueScriptOnTeleport()
+		pcall(function()
+			tbl5.TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, localPlayer)
+		end)
+	end)
+
+	tbl4.__spawn(function()
+		while not v9.Unloaded do
+			pcall(function()
+				srvInfoPara:Set({
+					Title = "Server Status • Sea " .. tostring(tbl18:GetSeaIndex()) .. " (" .. tostring(#tbl5.Players:GetPlayers()) .. "/" .. tostring(tbl5.Players.MaxPlayers or 12) .. ")",
+					Content = "JobId: " .. tostring(game.JobId) .. "\nClockTime: " .. string.format("%.1f", tbl5.Lighting.ClockTime),
+				})
+				if autoRejoinOn then
+					local coreGui = game:GetService("CoreGui")
+					local promptOverlay = coreGui and coreGui:FindFirstChild("RobloxPromptGui")
+					local errPrompt = promptOverlay and promptOverlay:FindFirstChild("ErrorPrompt", true)
+					if errPrompt and errPrompt.Visible then
+						tbl18:QueueScriptOnTeleport()
+						tbl5.TeleportService:Teleport(game.PlaceId, localPlayer)
+						task.wait(5)
+					end
+				end
+			end)
+			task.wait(3)
+		end
+	end)
+end
+
 local M = {}
 task.spawn(function()
 	local bootOk, bootErr = xpcall(function()
@@ -20641,11 +21540,12 @@ task.spawn(function()
 	runMod("GitHub Live Updater", MorganMod_GitHubUpdater)
 	runMod("25-Tab Elite Suite [M81-M100]", MorganMod_25TabElite)
 	runMod("Dungeons Suite [M101-M110]", MorganMod_Dungeons)
+	runMod("30-Tab Master Expansion [M111-M130]", MorganMod_30TabMaster)
 	if #modWarnings > 0 then
 		MorganShowNotice("Morgan Hub Partial Warning (" .. tostring(#modWarnings) .. "):\n" .. tostring(modWarnings[1]))
 	else
 		pcall(function()
-			print("[Morgan Hub • Made by itsmetiodev] All 26 Tabs & 110 Modules Ready")
+			print("[Morgan Hub • Made by itsmetiodev] All 30 Tabs & 130 Modules Ready")
 		end)
 	end
 end)
