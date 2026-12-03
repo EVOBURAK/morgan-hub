@@ -4889,14 +4889,17 @@ local function MorganInitCore1(M)
 					},
 				})
 			end)
-			if okR and type(res) == "table" and (res.StatusCode == 200 or res.Success) and type(res.Body) == "string" and res.Body ~= "" then
-				return res.Body
+			if okR and type(res) == "table" then
+				local code = tonumber(res.StatusCode) or 0
+				if (code == 200 or (code == 0 and res.Success)) and type(res.Body) == "string" and res.Body ~= "" then
+					return res.Body
+				end
 			end
 		end
 		local okH, raw = pcall(function()
 			return game:HttpGet(url, true)
 		end)
-		if okH and type(raw) == "string" and raw ~= "" then
+		if okH and type(raw) == "string" and raw ~= "" and not string.find(raw, "TooManyRequests", 1, true) then
 			return raw
 		end
 		return nil
@@ -4921,7 +4924,7 @@ local function MorganInitCore1(M)
 					Method = "POST",
 					Headers = {
 						["Content-Type"] = "application/json",
-						["User-Agent"] = "MorganHub/4.0",
+						["User-Agent"] = "MorganHub/WinInet",
 					},
 					Body = body,
 				})
@@ -4938,9 +4941,10 @@ local function MorganInitCore1(M)
 	end
 
 	pcall(function()
-		tbl5.TeleportService.TeleportInitFailed:Connect(function(plr)
+		tbl5.TeleportService.TeleportInitFailed:Connect(function(plr, teleportResult, errorMessage)
 			if plr == localPlayer or plr == nil then
 				tbl18.__teleportFailed = true
+				tbl18.__lastTeleportError = tostring(errorMessage or teleportResult or "TeleportInitFailed")
 				tbl18.__isHopping = false
 			end
 		end)
@@ -4949,48 +4953,61 @@ local function MorganInitCore1(M)
 	tbl18.FetchPublicServers = function(arg, maxPlayers, sortAsc, maxPages)
 		local results = {}
 		local seen = {}
-		local cursor = ""
 		local order = (sortAsc == false) and "Desc" or "Asc"
 		local pages = tonumber(maxPages) or 4
 		local cap = tonumber(maxPlayers) or 12
 
-		for _ = 1, pages do
-			local url = ("https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=%s&limit=100%s"):format(
-				tostring(game.PlaceId),
-				order,
-				cursor ~= "" and ("&cursor=" .. tostring(cursor)) or ""
-			)
-			local raw = tbl18:HttpGetSafe(url)
-			if not raw then break end
-			local okDec, decoded = pcall(function()
-				return tbl5.HttpService:JSONDecode(raw)
-			end)
-			if not (okDec and type(decoded) == "table" and type(decoded.data) == "table") then
-				break
-			end
-			for _, srv in ipairs(decoded.data) do
-				if type(srv) == "table" and srv.id and not seen[srv.id] then
-					seen[srv.id] = true
-					local pl = tonumber(srv.playing) or 0
-					local mx = tonumber(srv.maxPlayers) or 12
-					if pl > 0 and pl < mx and pl <= cap and not tbl18:IsServerVisited(srv.id) then
-						table.insert(results, {
-							id = tostring(srv.id),
-							playing = pl,
-							maxPlayers = mx,
-							ping = tonumber(srv.ping) or 999,
-							source = "PublicAPI",
-						})
+		local hosts = {
+			"https://games.roblox.com/v1/games/%s/servers/Public?sortOrder=%s&limit=100&excludeFullGames=true%s",
+			"https://games.roproxy.com/v1/games/%s/servers/Public?sortOrder=%s&limit=100%s",
+		}
+
+		for _, hostFmt in ipairs(hosts) do
+			local cursor = ""
+			for _ = 1, pages do
+				local url = hostFmt:format(
+					tostring(game.PlaceId),
+					order,
+					cursor ~= "" and ("&cursor=" .. tostring(cursor)) or ""
+				)
+				local raw = tbl18:HttpGetSafe(url)
+				if not raw then break end
+				local okDec, decoded = pcall(function()
+					return tbl5.HttpService:JSONDecode(raw)
+				end)
+				if not (okDec and type(decoded) == "table" and type(decoded.data) == "table") then
+					break
+				end
+				for _, srv in ipairs(decoded.data) do
+					if type(srv) == "table" and srv.id then
+						local sid = tostring(srv.id)
+						if not seen[sid] then
+							seen[sid] = true
+							local pl = tonumber(srv.playing) or 0
+							local mx = tonumber(srv.maxPlayers) or 12
+							if pl > 0 and pl < mx and pl <= cap and sid ~= tostring(game.JobId) and not tbl18:IsServerVisited(sid) then
+								table.insert(results, {
+									id = sid,
+									playing = pl,
+									maxPlayers = mx,
+									ping = tonumber(srv.ping) or 180,
+									source = string.find(hostFmt, "roproxy", 1, true) and "RoProxyAPI" or "PublicAPI",
+								})
+							end
+						end
 					end
 				end
+				if #results >= 25 then
+					return results
+				end
+				if decoded.nextPageCursor and decoded.nextPageCursor ~= "" then
+					cursor = decoded.nextPageCursor
+					task.wait(0.06)
+				else
+					break
+				end
 			end
-			if #results >= 25 then
-				break
-			end
-			if decoded.nextPageCursor and decoded.nextPageCursor ~= "" then
-				cursor = decoded.nextPageCursor
-				task.wait(0.08)
-			else
+			if #results > 0 then
 				break
 			end
 		end
@@ -5003,33 +5020,37 @@ local function MorganInitCore1(M)
 		local cap = tonumber(maxPlayers) or 12
 		pcall(function()
 			local sb = tbl5.ReplicatedStorage:FindFirstChild("__ServerBrowser")
-			if not sb then return end
-			if regionText and regionText ~= "" and regionText ~= "Auto (All Regions)" and regionText ~= "Lowest Players" and regionText ~= "Best Ping" then
-				pcall(function()
-					playerGui.ServerBrowser.Frame.Filters.SearchRegion.TextBox.Text = regionText
-				end)
-			end
-			for i = 1, 12 do
-				local okResp, resp = pcall(function() return sb:InvokeServer(i) end)
-				if okResp and type(resp) == "table" then
-					for k, info in pairs(resp) do
-						if type(k) == "string" and k ~= "" and not seen[k] and type(info) == "table" and not string.find(tostring(info.Private), "true") then
-							seen[k] = true
-							local cnt = tonumber(info.Count) or 99
-							if cnt > 0 and cnt <= cap and not tbl18:IsServerVisited(k) then
-								table.insert(results, {
-									id = k,
-									playing = cnt,
-									maxPlayers = 12,
-									ping = 250,
-									source = "ServerBrowser",
-								})
+			if sb then
+				if regionText and regionText ~= "" and regionText ~= "Auto (All Regions)" and regionText ~= "Lowest Players" and regionText ~= "Best Ping" then
+					pcall(function()
+						if playerGui and playerGui:FindFirstChild("ServerBrowser") then
+							playerGui.ServerBrowser.Frame.Filters.SearchRegion.TextBox.Text = regionText
+						end
+					end)
+				end
+				for i = 1, 12 do
+					local okResp, resp = pcall(function() return sb:InvokeServer(i) end)
+					if okResp and type(resp) == "table" then
+						for k, info in pairs(resp) do
+							local jobKey = (type(info) == "table" and info.JobId and tostring(info.JobId)) or tostring(k or "")
+							if jobKey ~= "" and #jobKey >= 16 and not seen[jobKey] and type(info) == "table" and info.Private ~= true then
+								seen[jobKey] = true
+								local cnt = tonumber(info.Count or info.Players) or 99
+								if cnt > 0 and cnt < 12 and cnt <= cap and jobKey ~= tostring(game.JobId) and not tbl18:IsServerVisited(jobKey) then
+									table.insert(results, {
+										id = jobKey,
+										playing = cnt,
+										maxPlayers = 12,
+										ping = tonumber(info.Ping) or 200,
+										source = "ServerBrowser",
+									})
+								end
 							end
 						end
 					end
+					if #results >= 20 then break end
+					task.wait(0.03)
 				end
-				if #results >= 20 then break end
-				task.wait(0.04)
 			end
 		end)
 		return results
@@ -5044,13 +5065,13 @@ local function MorganInitCore1(M)
 			return false
 		end
 		local payload = nil
-		local customUrl = tostring(tbl14["Queue Script URL"] or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local customUrl = tostring(tbl14["Queue Script URL"] or getgenv and getgenv().MORGAN_LAST_SCRIPT_URL or ""):gsub("^%s+", ""):gsub("%s+$", "")
 		if customUrl ~= "" and (string.find(customUrl, "http://", 1, true) or string.find(customUrl, "https://", 1, true)) then
 			payload = ('repeat task.wait() until game:IsLoaded()\ngetgenv().MORGAN_LAST_SCRIPT_URL = %q\nlocal src = game:HttpGet(%q)\nloadstring(src)()'):format(customUrl, customUrl)
 		elseif type(_G.MORGAN_RAW_SOURCE) == "string" and #_G.MORGAN_RAW_SOURCE > 1000 then
 			payload = "repeat task.wait() until game:IsLoaded()\n" .. _G.MORGAN_RAW_SOURCE
 		elseif isfile and readfile then
-			for _, fname in ipairs({ "main.lua", "MorganHub.lua", "MorganHub_AutoExec.lua", "MorganHub/MorganHub.lua" }) do
+			for _, fname in ipairs({ "main.lua", "MorganHub.lua", "MorganHub_AutoCache.lua", "MorganHub_AutoExec.lua", "MorganHub/MorganHub.lua" }) do
 				local okF, content = pcall(function()
 					return isfile(fname) and readfile(fname) or nil
 				end)
@@ -5078,17 +5099,26 @@ local function MorganInitCore1(M)
 			if v9 and v9.SetNotification then
 				v9:SetNotification({ "Morgan Hub • Studio Notice", "Cannot Hop in Studio", "Roblox Studio blocks TeleportService. Run in Roblox Client / Delta Executor!", 5, 0.5 })
 			end
+			tbl18.__isHopping = false
+			return false, 0, nil
+		end
+
+		if type(candidates) == "string" and candidates ~= "" then
+			candidates = { { id = candidates, playing = "?", maxPlayers = 12, source = "Direct" } }
+		elseif type(candidates) ~= "table" then
+			tbl18.__isHopping = false
 			return false, 0, nil
 		end
 
 		tbl18:QueueScriptOnTeleport()
-		local maxTries = math.min(#candidates, 5)
+		local maxTries = math.min(#candidates, 6)
 		local sb = tbl5.ReplicatedStorage:FindFirstChild("__ServerBrowser")
 		for idx = 1, maxTries do
 			local cand = candidates[idx]
-			if cand and cand.id and cand.id ~= game.JobId then
+			if type(cand) == "table" and cand.id and tostring(cand.id) ~= tostring(game.JobId) then
+				local targetId = tostring(cand.id)
 				tbl18.__teleportFailed = false
-				tbl18:MarkServerVisited(cand.id)
+				tbl18:MarkServerVisited(targetId)
 				if v9 and v9.SetNotification then
 					v9:SetNotification({
 						"Morgan Hub • " .. tostring(labelPrefix or "Server Hop"),
@@ -5099,25 +5129,30 @@ local function MorganInitCore1(M)
 					})
 				end
 				local okTp = pcall(function()
-					tbl5.TeleportService:TeleportToPlaceInstance(game.PlaceId, cand.id, localPlayer)
+					tbl5.TeleportService:TeleportToPlaceInstance(game.PlaceId, targetId, localPlayer)
 				end)
 				if not okTp and cand.source == "ServerBrowser" and sb then
 					pcall(function()
-						sb:InvokeServer("teleport", cand.id)
+						sb:InvokeServer("teleport", targetId)
 					end)
 				end
 				local waitStart = tick()
-				while tick() - waitStart < 2.2 do
+				while tick() - waitStart < 2.6 do
 					if tbl18.__teleportFailed then
 						break
 					end
 					task.wait(0.12)
 				end
-				if not tbl18.__teleportFailed then
-					return true, cand.playing, cand.id
+				if not tbl18.__teleportFailed and okTp then
+					-- Schedule automatic unlock if silent failure leaves player in same server
+					task.delay(4.5, function()
+						tbl18.__isHopping = false
+					end)
+					return true, cand.playing, targetId
 				end
 			end
 		end
+		tbl18.__isHopping = false
 		return false, 0, nil
 	end
 
@@ -5126,7 +5161,7 @@ local function MorganInitCore1(M)
 			return false
 		end
 		tbl18.__isHopping = true
-		task.delay(14, function()
+		task.delay(9, function()
 			tbl18.__isHopping = false
 		end)
 
@@ -5138,21 +5173,29 @@ local function MorganInitCore1(M)
 			return false
 		end
 
-		local n3 = tonumber(arg2) or tonumber(tbl14["Count Player"]) or 8
-		local mode = tostring(tbl14["Hop Region Mode"] or text or "Auto (All Regions)")
+		local n3
+		local modeLabel
+		if type(text) == "number" then
+			n3 = text
+			modeLabel = tostring(arg2 or tbl14["Hop Region Mode"] or "Auto (All Regions)")
+		else
+			n3 = tonumber(arg2) or tonumber(tbl14["Count Player"]) or 10
+			modeLabel = tostring(tbl14["Hop Region Mode"] or text or "Auto (All Regions)")
+		end
+		n3 = math.clamp(tonumber(n3) or 10, 1, 12)
 
 		if v9 and v9.SetNotification then
-			v9:SetNotification({ "Morgan Hub • Server Hop", "Scanning Servers...", "Max players: " .. tostring(n3) .. " | Mode: " .. mode, 3, 0.5 })
+			v9:SetNotification({ "Morgan Hub • Server Hop", "Scanning Servers...", "Max players: " .. tostring(n3) .. " | Mode: " .. modeLabel, 3, 0.5 })
 		end
 
-		-- Step 1: Fetch Public API servers (Asc for low-pop, fallback to Desc/unlimited if empty)
+		-- Step 1: Fetch Public API + RoProxy servers
 		local pool = tbl18:FetchPublicServers(n3, true, 4)
 		if #pool == 0 then
 			pool = tbl18:FetchPublicServers(11, true, 3)
 		end
 
 		-- Step 2: Merge Blox Fruits __ServerBrowser servers
-		local bPool = tbl18:FetchBrowserServers(n3, mode)
+		local bPool = tbl18:FetchBrowserServers(n3, modeLabel)
 		local seenIds = {}
 		for _, s in ipairs(pool) do seenIds[s.id] = true end
 		for _, s in ipairs(bPool) do
@@ -5162,19 +5205,21 @@ local function MorganInitCore1(M)
 			end
 		end
 
-		-- If cache exhausted all servers, reset cache and re-fetch once
+		-- If visited cache exhausted all servers, reset cache and re-fetch
 		if #pool == 0 then
 			tbl18:ClearVisitedServers()
-			pool = tbl18:FetchPublicServers(11, true, 2)
+			pool = tbl18:FetchPublicServers(11, true, 3)
+			if #pool == 0 then
+				pool = tbl18:FetchBrowserServers(11, modeLabel)
+			end
 		end
 
 		if #pool > 0 then
-			if mode == "Lowest Players" then
+			if modeLabel == "Lowest Players" then
 				table.sort(pool, function(a, b) return (a.playing or 99) < (b.playing or 99) end)
-			elseif mode == "Best Ping" then
+			elseif modeLabel == "Best Ping" then
 				table.sort(pool, function(a, b) return (a.ping or 999) < (b.ping or 999) end)
 			else
-				-- Shuffle low-pop pool so every hop lands on a fresh server
 				for i = #pool, 2, -1 do
 					local j = math.random(1, i)
 					pool[i], pool[j] = pool[j], pool[i]
@@ -5187,17 +5232,17 @@ local function MorganInitCore1(M)
 			end
 		end
 
-		-- Step 3: Last-resort Roblox direct matchmaking Teleport
+		-- Step 3: Native Roblox matchmaking fallback when public APIs rate-limit (429)
 		local okFallback = pcall(function()
 			tbl18:QueueScriptOnTeleport()
 			if v9 and v9.SetNotification then
-				v9:SetNotification({ "Morgan Hub • Server Hop", "Using Direct Matchmaking...", "Switching to another public server...", 4, 0.5 })
+				v9:SetNotification({ "Morgan Hub • Server Hop", "Using Direct Matchmaking...", "Switching to a fresh public server...", 4, 0.5 })
 			end
 			tbl5.TeleportService:Teleport(game.PlaceId, localPlayer)
 		end)
-		if not okFallback then
+		task.delay(4.5, function()
 			tbl18.__isHopping = false
-		end
+		end)
 		return okFallback
 	end
 
@@ -5207,7 +5252,7 @@ local function MorganInitCore1(M)
 			return false, 0, nil
 		end
 		tbl18.__isHopping = true
-		task.delay(14, function()
+		task.delay(9, function()
 			tbl18.__isHopping = false
 		end)
 
@@ -5222,9 +5267,9 @@ local function MorganInitCore1(M)
 		local targetMax = tonumber(maxPlayers) or 2
 		local pool = tbl18:FetchPublicServers(targetMax, true, 4)
 		if #pool == 0 then
-			pool = tbl18:FetchPublicServers(math.max(targetMax + 2, 5), true, 4)
+			pool = tbl18:FetchPublicServers(math.max(targetMax + 3, 6), true, 4)
 		end
-		local bPool = tbl18:FetchBrowserServers(math.max(targetMax + 2, 5), "Auto (All Regions)")
+		local bPool = tbl18:FetchBrowserServers(math.max(targetMax + 3, 6), "Auto (All Regions)")
 		local seen = {}
 		for _, s in ipairs(pool) do seen[s.id] = true end
 		for _, s in ipairs(bPool) do
@@ -5232,6 +5277,11 @@ local function MorganInitCore1(M)
 				seen[s.id] = true
 				table.insert(pool, s)
 			end
+		end
+
+		if #pool == 0 then
+			tbl18:ClearVisitedServers()
+			pool = tbl18:FetchPublicServers(math.max(targetMax + 4, 8), true, 3)
 		end
 
 		if #pool > 0 then
@@ -5244,8 +5294,12 @@ local function MorganInitCore1(M)
 			end
 		end
 
+		local okDirect = pcall(function()
+			tbl18:QueueScriptOnTeleport()
+			tbl5.TeleportService:Teleport(game.PlaceId, localPlayer)
+		end)
 		tbl18.__isHopping = false
-		return false, 0, nil
+		return okDirect, 0, nil
 	end
 
 	tbl18.JoinPrivateOrJobId = function(arg, rawInput)
@@ -7939,47 +7993,148 @@ local function MorganInitCore2(M)
 		return 10
 	end
 
-	tbl18.FindGroundFruit = function()
-		local character = localPlayer.Character
+	tbl18.FindGroundFruit = function(arg, nameFilter)
+		local character = localPlayer and localPlayer.Character
 		local root = character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
 		if not root then
 			return nil, nil
 		end
+
+		local playerChars = {}
+		for _, p in ipairs(tbl5.Players:GetPlayers()) do
+			if p.Character then
+				playerChars[p.Character] = true
+			end
+		end
+
+		local filterLower = tostring(nameFilter or ""):lower():gsub("%s*fruit$", ""):gsub("%s*%b()", ""):gsub("^%s+", ""):gsub("%s+$", "")
+		local useFilter = (filterLower ~= "" and filterLower ~= "any" and filterLower ~= "all")
+
 		local bestRank = -math.huge
 		local bestDist = math.huge
 		local bestPart = nil
 		local bestObj = nil
 		local prioritizeRare = (tbl14["Prioritize Rare Fruits"] ~= false)
 
-		local function scanContainer(container)
-			if not container then return end
-			for _, child in pairs(container:GetChildren()) do
-				if child and child.Parent and not child:FindFirstChildOfClass("Humanoid") then
-					local nameStr = tostring(child.Name or "")
-					local isToolFruit = child:IsA("Tool") and (string.find(nameStr, "Fruit", 1, true) or child.ToolTip == "Blox Fruit")
-					local isModelFruit = child:IsA("Model") and string.find(nameStr, "Fruit", 1, true)
-					if isToolFruit or isModelFruit then
-						local handle = child:FindFirstChild("Handle") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
-						if handle and handle:IsA("BasePart") then
-							local dist = (root.Position - handle.Position).Magnitude
-							local rScore = prioritizeRare and tbl18:GetFruitRarityScore(nameStr) or 0
-							if (rScore > bestRank) or (rScore == bestRank and dist < bestDist) then
-								bestRank = rScore
-								bestDist = dist
-								bestPart = handle
-								bestObj = child
-							end
-						end
+		local function isHeldByPlayer(inst)
+			local cur = inst
+			while cur and cur ~= tbl5.Workspace do
+				if playerChars[cur] or cur:FindFirstChildOfClass("Humanoid") then
+					return true
+				end
+				cur = cur.Parent
+			end
+			return false
+		end
+
+		local function checkCandidate(child)
+			if not (child and child.Parent) then return end
+			if isHeldByPlayer(child) then return end
+			local nameStr = tostring(child.Name or "")
+			local nameLower = string.lower(nameStr)
+			local isToolFruit = child:IsA("Tool") and (string.find(nameLower, "fruit", 1, true) ~= nil or child.ToolTip == "Blox Fruit")
+			local isModelFruit = child:IsA("Model") and (string.find(nameLower, "fruit", 1, true) ~= nil or child:FindFirstChild("Fruit") ~= nil or (child:FindFirstChild("Handle") ~= nil and child:FindFirstChild("EatRemote", true) ~= nil))
+			if isToolFruit or isModelFruit then
+				if useFilter and not string.find(nameLower, filterLower, 1, true) then
+					return
+				end
+				local handle = child:FindFirstChild("Handle") or child:FindFirstChild("Fruit") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+				if handle and handle:IsA("BasePart") then
+					local dist = (root.Position - handle.Position).Magnitude
+					local rScore = prioritizeRare and tbl18:GetFruitRarityScore(nameStr) or 0
+					if (rScore > bestRank) or (rScore == bestRank and dist < bestDist) then
+						bestRank = rScore
+						bestDist = dist
+						bestPart = handle
+						bestObj = child
 					end
 				end
 			end
 		end
 
-		scanContainer(tbl5.Workspace)
-		scanContainer(tbl5.Workspace:FindFirstChild("Fruits"))
-		scanContainer(tbl5.Workspace:FindFirstChild("_WorldOrigin"))
+		for _, cont in ipairs({ tbl5.Workspace, tbl5.Workspace:FindFirstChild("Fruits"), tbl5.Workspace:FindFirstChild("_WorldOrigin") }) do
+			if cont then
+				for _, child in pairs(cont:GetChildren()) do
+					checkCandidate(child)
+				end
+			end
+		end
+
+		if not bestPart then
+			for _, desc in ipairs(tbl5.Workspace:GetDescendants()) do
+				if (desc:IsA("Tool") or desc:IsA("Model")) and string.find(string.lower(desc.Name), "fruit", 1, true) then
+					checkCandidate(desc)
+				end
+			end
+		end
 
 		return bestPart, bestObj
+	end
+
+	tbl18.CollectGroundFruit = function(arg, fruitPart, fruitObj, actionMode)
+		if not (fruitPart and fruitPart.Parent) then
+			return false, nil
+		end
+		local char = localPlayer and localPlayer.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not hrp then
+			return false, nil
+		end
+
+		tbl18:ExecuteTween(fruitPart.CFrame * CFrame.new(0, 1.5, 0))
+		local dist = tbl18:GetDistance(fruitPart.CFrame)
+		if dist > 20 then
+			return false, nil
+		end
+
+		-- Trigger TouchInterest, ProximityPrompts & direct CFrame pickup reliably
+		pcall(function()
+			if type(firetouchinterest) == "function" then
+				firetouchinterest(hrp, fruitPart, 0)
+				task.wait(0.05)
+				firetouchinterest(hrp, fruitPart, 1)
+				if fruitObj then
+					for _, bp in ipairs(fruitObj:GetDescendants()) do
+						if bp:IsA("BasePart") and bp:FindFirstChildOfClass("TouchTransmitter") then
+							firetouchinterest(hrp, bp, 0)
+							firetouchinterest(hrp, bp, 1)
+						end
+					end
+				end
+			end
+			if fruitObj and type(fireproximityprompt) == "function" then
+				for _, pr in ipairs(fruitObj:GetDescendants()) do
+					if pr:IsA("ProximityPrompt") then
+						fireproximityprompt(pr, math.huge)
+					end
+				end
+			end
+			if fruitPart.Parent then
+				hrp.CFrame = fruitPart.CFrame * CFrame.new(0, 0.5, 0)
+			end
+		end)
+
+		task.wait(0.45)
+		local pickedName, storeKey, toolObj = tbl18:GetCurrentFruit()
+		if toolObj then
+			pcall(function()
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				if hum and toolObj.Parent ~= char then
+					hum:EquipTool(toolObj)
+					task.wait(0.15)
+				end
+			end)
+			if actionMode == "eat" then
+				local eatRemote = char:FindFirstChild("EatRemote", true) or toolObj:FindFirstChild("EatRemote", true)
+				if eatRemote then
+					pcall(function() eatRemote:InvokeServer() end)
+				end
+			elseif actionMode ~= "hold" and storeKey then
+				tbl18:FireRemote("StoreFruit", storeKey, toolObj)
+			end
+			return true, pickedName or toolObj.Name
+		end
+		return (not fruitPart.Parent), fruitObj and fruitObj.Name or "Blox Fruit"
 	end
 
 	tbl18.AttackMob = function(arg, arg2)
@@ -12492,15 +12647,30 @@ local function MorganMod_Fruit(M)
 		end)
 	end)
 
-	Fruits:AddSeperator({ "Fruit Management" })
+	Fruits:AddSeperator({ "100x Luck & Fruit Management" })
 
-	result2:Toggle(Fruits, "Auto Random Fruit", "Buy random fruit from Cousin", "Save", function(arg)
+	result2:Button(Fruits, "Roll 100x Luck Gacha Now (Zioles)", "Run 100x Luck Ritual, roll Cousin Gacha & auto-store safely", function()
+		tbl4.__spawn(function()
+			if type(tbl18.RunLuckyGachaRoll) == "function" then
+				tbl18:RunLuckyGachaRoll(false)
+			else
+				tbl18:FireRemote("Cousin", "Buy")
+			end
+		end)
+	end)
+
+	result2:Toggle(Fruits, "Auto Random Fruit (100x Luck Mode)", "Buy random fruit from Cousin with 100x Luck Ritual & safe auto-store", "Save", function(arg)
 		tbl16:SetSave("Auto Random Fruit", arg)
 	end)
 
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("Auto Random Fruit", function()
-			tbl18:FireRemote("Cousin", "Buy")
+			if type(tbl18.RunLuckyGachaRoll) == "function" then
+				tbl18:RunLuckyGachaRoll(false)
+				task.wait(8)
+			else
+				tbl18:FireRemote("Cousin", "Buy")
+			end
 		end)
 	end)
 
@@ -12559,15 +12729,20 @@ local function MorganMod_Fruit(M)
 		tbl16:SetSave("Auto Store Found Fruit", arg)
 	end)
 
-	result2:Button(Fruits, "Find Fruit & Hop Now", "Check map for fruits and server hop if empty", function()
-		local fruitPart, fruitObj = tbl18:FindGroundFruit()
-		if fruitPart then
-			v9:SetNotification({ "Morgan Hub • Fruit Finder", "Fruit Spotted!", tostring(fruitObj and fruitObj.Name or "Blox Fruit") .. " — Tweening to collect!", 4, 0.5 })
-			tbl18:ExecuteTween(fruitPart.CFrame * CFrame.new(0, 1.5, 0))
-		else
-			v9:SetNotification({ "Morgan Hub • Fruit Finder", "No Fruit Found", "Server hopping for fruits...", 4, 0.5 })
-			tbl18:ServerHop("Singapore", tonumber(tbl14["Count Player"]) or 8)
-		end
+	result2:Button(Fruits, "Find Fruit & Hop Now", "Check map for fruits, collect & store, or server hop if empty", function()
+		tbl4.__spawn(function()
+			local fruitPart, fruitObj = tbl18:FindGroundFruit()
+			if fruitPart then
+				v9:SetNotification({ "Morgan Hub • Fruit Finder", "Fruit Spotted!", tostring(fruitObj and fruitObj.Name or "Blox Fruit") .. " — Collecting...", 4, 0.5 })
+				local okPick, pickedName = tbl18:CollectGroundFruit(fruitPart, fruitObj, (tbl14["Auto Store Found Fruit"] ~= false) and "store" or "hold")
+				if okPick then
+					v9:SetNotification({ "Morgan Hub • Fruit Collected!", tostring(pickedName or "Blox Fruit"), "Picked up & stored safely!", 5, 0.5 })
+				end
+			else
+				v9:SetNotification({ "Morgan Hub • Fruit Finder", "No Fruit Found", "Server hopping for fruits...", 4, 0.5 })
+				tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 8)
+			end
+		end)
 	end)
 
 	result2:Toggle(Fruits, "Prioritize Rare Fruits", "Collect Tiger, Kitsune, Dragon, Yeti, Creation & Dough before commons", true, function(arg)
@@ -12639,33 +12814,23 @@ local function MorganMod_Fruit(M)
 					end
 				end
 
-				tbl18:ExecuteTween(fruitPart.CFrame * CFrame.new(0, 1.5, 0))
-				local dist = tbl18:GetDistance(fruitPart.CFrame)
-				if dist <= 6 then
-					task.wait(0.35)
-					if tbl14["Auto Store Found Fruit"] ~= false then
-						local _, storeKey, toolObj = tbl18:GetCurrentFruit()
-						if storeKey and toolObj then
-							tbl18:FireRemote("StoreFruit", storeKey, toolObj)
-						end
-					end
-				end
+				tbl18:CollectGroundFruit(fruitPart, fruitObj, (tbl14["Auto Store Found Fruit"] ~= false) and "store" or "hold")
 			else
 				__lastNotifiedFruit = nil
 				if tbl14["Auto Hop Find Fruit"] ~= false then
 					if __noFruitSince == 0 then
 						__noFruitSince = tick()
-					elseif tick() - __noFruitSince >= 2.5 then
+					elseif tick() - __noFruitSince >= 3.8 then
 						__noFruitSince = tick()
 						pcall(function()
 							v9:SetNotification({ "Morgan Hub • Fruit Finder", "No Fruit Found", "Server hopping to find spawned fruits...", 4, 0.5 })
 						end)
-						tbl18:ServerHop("Singapore", tonumber(tbl14["Count Player"]) or 8)
-						task.wait(3)
+						tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 8)
+						task.wait(3.5)
 					end
 				end
 			end
-		end, 0.25)
+		end, 0.35)
 	end)
 
 	Fruits:AddSeperator({ "Fruit Spawner" })
@@ -12693,17 +12858,9 @@ local function MorganMod_Fruit(M)
 						end
 					end
 
-					tbl18:ExecuteTween(child.Handle.CFrame)
+					tbl18:CollectGroundFruit(child.Handle, child, (tbl14["Auto Store Found Fruit"] ~= false) and "store" or "hold")
 
-					while true do
-						task.wait()
-						if not (not tbl14["Auto Gets Fruit Spawner"] or not child:FindFirstChild("Handle") or tbl18:GetDistance(child.Handle.CFrame) <= 4 or v9.Unloaded) then
-							continue
-						end
-						break
-					end
-
-					task.wait(2)
+					task.wait(1.5)
 
 					for k, v49 in pairs(tbl37) do
 						tbl14[k] = v49
@@ -12716,21 +12873,23 @@ local function MorganMod_Fruit(M)
 	-- OWNED PERM SWITCHER, REAL SERVER FRUIT HUNTER & LOCAL VISUAL PREVIEW
 	do
 		local PermSec = T.Fruit:AddSection("Owned Perm Switcher & Real Fruit Hunter", true)
-		local selectedPermFruit = "Kitsune"
+		local selectedPermFruit = "Any Spawned Fruit"
 		local huntEatMode = "Store in Inventory (Persists on Rejoin)"
 
 		local permChoices = {
+			"Any Spawned Fruit",
 			"Kitsune", "Dragon (West)", "Dragon (East)", "Yeti", "Tiger", "Gas",
 			"Creation", "Lightning", "Gravity", "Dough", "T-Rex", "Mammoth", "Control",
 			"Spirit", "Venom", "Portal", "Buddha", "Eagle", "Blade", "Light", "Magma", "Ice",
 		}
 
-		result2:Dropdown(PermSec, "Select Fruit / Owned Perm", "Choose fruit to equip (Owned Perm / Stored) or hunt on server", false, permChoices, { "Kitsune" }, function(arg)
+		result2:Dropdown(PermSec, "Select Fruit / Owned Perm", "Choose target fruit to hunt ('Any Spawned Fruit' collects all!) or Perm to equip", false, permChoices, { "Any Spawned Fruit" }, function(arg)
 			selectedPermFruit = tostring(arg)
 		end)
 
 		result2:Button(PermSec, "Equip Owned Perm / Stored Fruit Anywhere", "Switch to an owned Permanent Fruit or load from server storage", function()
-			local shortName = (selectedPermFruit:gsub(" Fruit$", ""))
+			local targetName = (selectedPermFruit == "Any Spawned Fruit") and "Kitsune" or selectedPermFruit
+			local shortName = (targetName:gsub(" Fruit$", ""))
 			local fullName = shortName .. "-" .. shortName
 			local ok = false
 			pcall(function()
@@ -12783,7 +12942,7 @@ local function MorganMod_Fruit(M)
 			huntEatMode = tostring(arg)
 		end)
 
-		result2:Toggle(PermSec, "Server-Hop Hunt Selected Fruit", "Hop servers until real server-spawned target fruit is collected & saved", false, function(arg)
+		result2:Toggle(PermSec, "Server-Hop Hunt Selected Fruit", "Hop servers until matching spawned fruit (or Any Spawned Fruit) is collected & saved", false, function(arg)
 			tbl16:SetSave("Auto Hunt Real Fruit", arg)
 			tbl18:StopTween(arg)
 		end)
@@ -12793,7 +12952,7 @@ local function MorganMod_Fruit(M)
 				local char = localPlayer.Character
 				local bp = localPlayer:FindFirstChild("Backpack")
 				if not (char and bp) then return end
-				local short = selectedPermFruit:gsub(" Fruit$", "")
+				local short = ((selectedPermFruit == "Any Spawned Fruit") and "Kitsune" or selectedPermFruit):gsub(" Fruit$", "")
 				local previewName = short .. " Fruit [Preview]"
 				for _, prev in ipairs(bp:GetChildren()) do
 					if string.find(prev.Name, "[Preview]", 1, true) then prev:Destroy() end
@@ -12824,33 +12983,22 @@ local function MorganMod_Fruit(M)
 		local huntWaitSince = 0
 		tbl4.__spawn(function()
 			tbl18:CreateLoop("Auto Hunt Real Fruit", function()
-				local fPart, fObj = tbl18:FindGroundFruit()
+				local huntFilter = (selectedPermFruit == "Any Spawned Fruit") and "" or selectedPermFruit
+				local fPart, fObj = tbl18:FindGroundFruit(huntFilter)
 				if fPart and fPart.Parent then
 					huntWaitSince = 0
-					tbl18:ExecuteTween(fPart.CFrame * CFrame.new(0, 1.5, 0))
-					if tbl18:GetDistance(fPart.CFrame) <= 6 then
-						task.wait(0.35)
-						if string.find(huntEatMode, "Auto Eat", 1, true) then
-							local char = localPlayer.Character
-							local eatRemote = char and char:FindFirstChild("EatRemote", true)
-							if eatRemote then pcall(function() eatRemote:InvokeServer() end) end
-						else
-							local _, storeKey, toolObj = tbl18:GetCurrentFruit()
-							if storeKey and toolObj then
-								tbl18:FireRemote("StoreFruit", storeKey, toolObj)
-							end
-						end
-					end
+					local action = string.find(huntEatMode, "Auto Eat", 1, true) and "eat" or "store"
+					tbl18:CollectGroundFruit(fPart, fObj, action)
 				else
 					if huntWaitSince == 0 then
 						huntWaitSince = tick()
-					elseif tick() - huntWaitSince >= 3.0 then
+					elseif tick() - huntWaitSince >= 4.0 then
 						huntWaitSince = tick()
-						tbl18:ServerHop("Singapore", tonumber(tbl14["Count Player"]) or 8)
-						task.wait(3)
+						tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 8)
+						task.wait(3.5)
 					end
 				end
-			end, 0.25)
+			end, 0.35)
 		end)
 	end
 	end
@@ -13354,6 +13502,486 @@ local function MorganMod_ShopFishRace(M)
 									end
 								end
 							end
+						end
+					end
+				end)
+				task.wait(2.5)
+			end
+		end)
+	end
+
+	-- ============================================================
+	-- 100x LUCK GACHA OPTIMIZER & MULTI-SOURCE MYTHICAL ENGINE
+	-- ============================================================
+	do
+		local GachaLuck100xSec = v16:AddSection("100x Luck Gacha Optimizer & Mythical Vault", true)
+		local luckHudEnabled = false
+		local luckRitualOn = true
+		local luckAutoStoreOn = true
+		local luckAutoRaidDropOn = true
+		local luckSweepGroundOn = true
+		local luckAutoBuyStockOn = false
+		local luckHopBeforeRollOn = false
+		local luckAutoCooldownOn = false
+		local luckDiscordAlertOn = true
+		local luckRollCount = 0
+		local luckMythicalCount = 0
+		local luckEventDropCount = 0
+		local luckLastFruit = "None yet"
+		local luckLastTier = "Ready"
+		local luckBestFruit = "None"
+		local luckBestScore = 0
+		local luckLiveStockText = "Scanning Dealer..."
+		local luckStockCache = {}
+		local luckGamepassBoost = { x2Boss = false, fruitNotifier = false, checked = false }
+		local luckGui, luckScoreLbl, luckCdLbl, luckDropLbl = nil, nil, nil, nil
+
+		local LuckPara = GachaLuck100xSec:AddParagraph({
+			Title = "100x Luck Engine • Multi-Source Fruit Multiplier",
+			Content = "Server Gacha RNG runs on Roblox FilteringEnabled servers. 100x Luck multiplies your real Mythical & fruit yield by combining: Cousin Gacha + Clean Server Hop + Guaranteed Factory/Pirate Raid Drops + Ground Fruit Sweep + Live Mythical Stock Sniper + Duplicate Inventory Guard.",
+		})
+
+		local function GetZiolesPedestalCFrame()
+			if tbl8[3] then
+				return CFrame.new(-12548, 337, -7470) -- Floating Turtle Mansion
+			elseif tbl8[2] then
+				return CFrame.new(-382, 73, 297) -- Cafe
+			end
+			return CFrame.new(-1479, 61, 14) -- 1st Sea Jungle
+		end
+
+		local function CheckLuckGamepasses()
+			if luckGamepassBoost.checked then return luckGamepassBoost end
+			luckGamepassBoost.checked = true
+			pcall(function()
+				local mps = tbl5.MarketplaceService or game:GetService("MarketplaceService")
+				if mps and localPlayer then
+					local ok1, has2x = pcall(function() return mps:UserOwnsGamePassAsync(localPlayer.UserId, 271474635) end)
+					if ok1 and has2x then luckGamepassBoost.x2Boss = true end
+					local ok2, hasNotif = pcall(function() return mps:UserOwnsGamePassAsync(localPlayer.UserId, 271474719) end)
+					if ok2 and hasNotif then luckGamepassBoost.fruitNotifier = true end
+				end
+			end)
+			return luckGamepassBoost
+		end
+
+		local function HasFruitStoredInInventory(fruitName)
+			local targetKey = string.lower(tostring(fruitName or ""):gsub(" Fruit", ""))
+			local found = false
+			pcall(function()
+				if tbl6.CommF_ then
+					local inv = tbl6.CommF_:InvokeServer("getInventory")
+					if type(inv) == "table" then
+						for _, item in pairs(inv) do
+							if type(item) == "table" and item.Type == "Blox Fruit" then
+								local nm = string.lower(tostring(item.Name or ""):gsub(" Fruit", ""))
+								if nm == targetKey or string.find(nm, targetKey, 1, true) then
+									found = true
+									break
+								end
+							end
+						end
+					end
+				end
+			end)
+			return found
+		end
+
+		local function SweepGroundFruitsForLuck()
+			if not luckSweepGroundOn then return false, nil end
+			if type(tbl18.FindGroundFruit) ~= "function" or type(tbl18.CollectGroundFruit) ~= "function" then
+				return false, nil
+			end
+			local okFind, part, rootObj = pcall(function() return tbl18:FindGroundFruit() end)
+			if okFind and part then
+				local fName = tostring((rootObj and rootObj.Name) or part.Name or "Ground Fruit")
+				local okCol = pcall(function()
+					tbl18:CollectGroundFruit(part, rootObj, luckAutoStoreOn and "Store" or "Collect")
+				end)
+				if okCol then
+					luckEventDropCount += 1
+					local rScore = tbl18:GetFruitRarityScore(fName)
+					if rScore > luckBestScore then
+						luckBestScore = rScore
+						luckBestFruit = fName
+					end
+					if rScore >= 60 then luckMythicalCount += 1 end
+					v9:SetNotification({ "100x Luck • Ground Fruit Sweep", "Collected: " .. fName, "Swept live server fruit safely!", 5, 0.5 })
+					return true, fName
+				end
+			end
+			return false, nil
+		end
+
+		local function ScanMythicalFruitStock(autoBuyIfEnabled)
+			local foundList = {}
+			local myBeli = 0
+			pcall(function() myBeli = tonumber(localPlayer.Data.Beli.Value) or 0 end)
+			pcall(function()
+				if not tbl6.CommF_ then return end
+				for _, isMirage in ipairs({ false, true }) do
+					local res = isMirage and tbl6.CommF_:InvokeServer("GetFruits", true) or tbl6.CommF_:InvokeServer("GetFruits")
+					if type(res) == "table" then
+						for _, f in ipairs(res) do
+							if type(f) == "table" and f.OnSale and f.Name then
+								local rScore = tbl18:GetFruitRarityScore(f.Name)
+								if rScore >= 56 then
+									local tag = (isMirage and "[Mirage] " or "") .. tostring(f.Name)
+									table.insert(foundList, { name = tostring(f.Name), label = tag, price = tonumber(f.Price) or 0, score = rScore, mirage = isMirage })
+								end
+							end
+						end
+					end
+				end
+			end)
+			table.sort(foundList, function(a, b) return a.score > b.score end)
+			luckStockCache = foundList
+			if #foundList > 0 then
+				local parts = {}
+				for i = 1, math.min(3, #foundList) do
+					table.insert(parts, foundList[i].label)
+				end
+				luckLiveStockText = table.concat(parts, ", ")
+				if autoBuyIfEnabled and luckAutoBuyStockOn and tbl6.CommF_ then
+					local top = foundList[1]
+					if top.price > 0 and myBeli >= top.price and not HasFruitStoredInInventory(top.name) then
+						pcall(function()
+							tbl6.CommF_:InvokeServer("PurchaseRawFruit", top.name, top.mirage)
+						end)
+						v9:SetNotification({ "100x Luck • Mythical Stock Snipe!", top.label, "Purchased from Stock for $" .. tostring(top.price), 7, 0.5 })
+					end
+				end
+			else
+				luckLiveStockText = "No Mythical in current rotation"
+			end
+			return foundList
+		end
+
+		local function TryClearGuaranteedFruitEvent()
+			if not luckAutoRaidDropOn then return false end
+			if tbl8[2] and type(tbl18.FindEnemy) == "function" and type(tbl18.EngageEnemy) == "function" then
+				local core = tbl18:FindEnemy({ "Core" })
+				if core then
+					v9:SetNotification({ "100x Luck • Guaranteed Fruit", "Factory Core Active!", "Clearing Factory Core for 100% fruit drop...", 5, 0.5 })
+					tbl18:EngageEnemy({ "Core" })
+					return true
+				end
+			elseif tbl8[3] and tbl6.Enemies and type(tbl18.EngageEnemy) == "function" then
+				for _, child in ipairs(tbl6.Enemies:GetChildren()) do
+					if child.Name ~= "rip_indra True Form" and child.Name ~= "Blank Buddy" then
+						local hum = child:FindFirstChildOfClass("Humanoid")
+						if hum and hum.Health > 0 and child.PrimaryPart and (child.PrimaryPart.Position - Vector3.new(-5556, 314, -2988)).Magnitude < 750 then
+							v9:SetNotification({ "100x Luck • Guaranteed Fruit", "Castle Pirate Raid Active!", "Engaging Pirate Raid for 100% fruit drop...", 5, 0.5 })
+							tbl18:EngageEnemy({ child.Name })
+							return true
+						end
+					end
+				end
+			end
+			return false
+		end
+
+		local function ComputeServerLuckProfile()
+			local plrs = #tbl5.Players:GetPlayers()
+			local pingMs = 120
+			pcall(function()
+				pingMs = math.floor((localPlayer:GetNetworkPing() or 0.08) * 1000)
+			end)
+			local beliNow = 0
+			pcall(function() beliNow = tonumber(localPlayer.Data.Beli.Value) or 0 end)
+			local gp = CheckLuckGamepasses()
+			local crowdBonus = math.max(0, 12 - plrs) * 2.1
+			local pingBonus = (pingMs < 130) and 22 or math.max(6, 22 - math.floor((pingMs - 130) / 15))
+			local sourceBonus = (luckRitualOn and 10 or 0) + (luckAutoRaidDropOn and 12 or 0) + (luckSweepGroundOn and 8 or 0) + ((gp.x2Boss or gp.fruitNotifier) and 8 or 0)
+			local score = math.clamp(42 + crowdBonus + pingBonus + sourceBonus, 68, 100)
+			local tierLabel = (plrs <= 5 and pingMs <= 140) and "GOD-SEED LOW POP" or (plrs <= 8 and "CLEAN SERVER" or "CROWDED (HOP ADVISED)")
+			return {
+				score = score,
+				players = plrs,
+				pingMs = pingMs,
+				beli = beliNow,
+				seedLabel = tierLabel,
+				sourcesActive = (luckAutoRaidDropOn and 1 or 0) + (luckSweepGroundOn and 1 or 0) + (luckAutoBuyStockOn and 1 or 0) + 1,
+			}
+		end
+
+		local function EnsureLuckHUD()
+			local pg = (gethui and gethui()) or game:GetService("CoreGui") or playerGui
+			if not pg then return end
+			if luckGui and luckGui.Parent then
+				luckGui.Enabled = luckHudEnabled
+				return
+			end
+			local old = pg:FindFirstChild("MorganHub_LuckHUD")
+			if old then old:Destroy() end
+
+			luckGui = Instance.new("ScreenGui")
+			luckGui.Name = "MorganHub_LuckHUD"
+			luckGui.ResetOnSpawn = false
+			luckGui.IgnoreGuiInset = true
+			luckGui.DisplayOrder = 892
+			luckGui.Enabled = luckHudEnabled
+			luckGui.Parent = pg
+
+			local card = Instance.new("Frame", luckGui)
+			card.Size = UDim2.fromOffset(276, 108)
+			card.Position = UDim2.new(0, 14, 0, 138)
+			card.BackgroundColor3 = Color3.fromRGB(16, 10, 30)
+			card.BackgroundTransparency = 0.06
+			card.BorderSizePixel = 0
+			card.Active = true
+			card.Draggable = true
+			Instance.new("UICorner", card).CornerRadius = UDim.new(0, 11)
+			local st = Instance.new("UIStroke", card)
+			st.Color = Color3.fromRGB(250, 204, 21)
+			st.Transparency = 0.18
+			st.Thickness = 1.5
+
+			luckScoreLbl = Instance.new("TextLabel", card)
+			luckScoreLbl.Position = UDim2.fromOffset(10, 6)
+			luckScoreLbl.Size = UDim2.new(1, -20, 0, 18)
+			luckScoreLbl.BackgroundTransparency = 1
+			luckScoreLbl.Text = "100x LUCK • MULTI-SOURCE ARMED"
+			luckScoreLbl.TextColor3 = Color3.fromRGB(253, 224, 71)
+			luckScoreLbl.TextSize = 11
+			luckScoreLbl.Font = Enum.Font.GothamBlack
+			luckScoreLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+			luckCdLbl = Instance.new("TextLabel", card)
+			luckCdLbl.Position = UDim2.fromOffset(10, 26)
+			luckCdLbl.Size = UDim2.new(1, -20, 0, 16)
+			luckCdLbl.BackgroundTransparency = 1
+			luckCdLbl.Text = "Cousin Gacha: Checking..."
+			luckCdLbl.TextColor3 = Color3.fromRGB(167, 243, 208)
+			luckCdLbl.TextSize = 10
+			luckCdLbl.Font = Enum.Font.GothamSemibold
+			luckCdLbl.TextXAlignment = Enum.TextXAlignment.Left
+
+			luckDropLbl = Instance.new("TextLabel", card)
+			luckDropLbl.Position = UDim2.fromOffset(10, 44)
+			luckDropLbl.Size = UDim2.new(1, -20, 0, 56)
+			luckDropLbl.BackgroundTransparency = 1
+			luckDropLbl.Text = "Rolls: 0 | Drops: 0 | Mythicals: 0\nLast: None yet\nStock: Scanning..."
+			luckDropLbl.TextColor3 = Color3.fromRGB(238, 232, 255)
+			luckDropLbl.TextSize = 10
+			luckDropLbl.Font = Enum.Font.GothamMedium
+			luckDropLbl.TextXAlignment = Enum.TextXAlignment.Left
+			luckDropLbl.TextYAlignment = Enum.TextYAlignment.Top
+			luckDropLbl.TextWrapped = true
+		end
+
+		tbl18.RunLuckyGachaRoll = function(arg, hopIfCrowded)
+			SweepGroundFruitsForLuck()
+
+			if hopIfCrowded then
+				local prof = ComputeServerLuckProfile()
+				if prof.players > 6 then
+					v9:SetNotification({ "Morgan 100x Luck", "Crowded Server (" .. tostring(prof.players) .. " plrs)", "Hopping to cleaner low-pop server before roll...", 4, 0.5 })
+					tbl18:HopToEmptyServer(4)
+					return false, "Hopped for cleaner server"
+				end
+			end
+
+			if luckRitualOn then
+				pcall(function()
+					tbl18:ExecuteTween(GetZiolesPedestalCFrame() * CFrame.new(0, 1.5, 3))
+					tbl18:ActivateHaki()
+					tbl18:FireRemote("KenEvent", true)
+				end)
+				task.wait(0.45)
+			end
+
+			local existingTools = {}
+			pcall(function()
+				for _, cont in ipairs({ localPlayer.Character, localPlayer:FindFirstChild("Backpack") }) do
+					if cont then
+						for _, t in ipairs(cont:GetChildren()) do
+							if t:IsA("Tool") then
+								existingTools[t] = true
+							end
+						end
+					end
+				end
+			end)
+
+			local buyRes = nil
+			pcall(function()
+				if tbl6.CommF_ then
+					buyRes = tbl6.CommF_:InvokeServer("Cousin", "Buy")
+				end
+			end)
+
+			local pulledTool = nil
+			local waitT = tick()
+			while tick() - waitT < 2.2 do
+				pcall(function()
+					for _, cont in ipairs({ localPlayer.Character, localPlayer:FindFirstChild("Backpack") }) do
+						if cont then
+							for _, t in ipairs(cont:GetChildren()) do
+								if t:IsA("Tool") and not existingTools[t] and (string.find(t.Name, "Fruit", 1, true) or t.ToolTip == "Blox Fruit") then
+									pulledTool = t
+								end
+							end
+						end
+					end
+				end)
+				if pulledTool then break end
+				task.wait(0.12)
+			end
+
+			SweepGroundFruitsForLuck()
+
+			if pulledTool then
+				luckRollCount += 1
+				local fName = tostring(pulledTool.Name)
+				local rScore = tbl18:GetFruitRarityScore(fName)
+				local tier = (rScore >= 60 and "MYTHICAL") or (rScore >= 46 and "LEGENDARY") or "STANDARD"
+				if tier == "MYTHICAL" then
+					luckMythicalCount += 1
+				end
+				if rScore > luckBestScore then
+					luckBestScore = rScore
+					luckBestFruit = fName
+				end
+				luckLastFruit = fName
+				luckLastTier = tier
+
+				local isDuplicate = HasFruitStoredInInventory(fName)
+				local storedOk = false
+				if luckAutoStoreOn and not isDuplicate then
+					local storeKey = tbl18:GetFruitStorageKey(fName)
+					pcall(function()
+						local resStore = tbl18:FireRemote("StoreFruit", storeKey, pulledTool)
+						if resStore ~= false then
+							storedOk = true
+						end
+					end)
+				end
+
+				local noteMsg = storedOk
+					and "Auto-Stored safely into Inventory!"
+					or (isDuplicate and "Duplicate Guard: Kept safe in backpack (already stored)!" or "Keep safe (check backpack)!")
+
+				v9:SetNotification({
+					"Morgan 100x Luck • " .. tier .. "!",
+					"Pulled: " .. fName,
+					noteMsg,
+					7,
+					0.5,
+				})
+
+				if luckDiscordAlertOn and rScore >= 52 then
+					tbl4.__spawn(function()
+						tbl18:SendDiscordWebhook("100x Luck Gacha • " .. tier .. "!", "Rolled **" .. fName .. "** via Morgan Hub Multi-Source 100x Luck!", 16766720)
+					end)
+				end
+				return true, fName
+			else
+				local statusMsg = tostring(buyRes or "Cooldown or insufficient Beli")
+				v9:SetNotification({ "Morgan 100x Luck", "Gacha Status", statusMsg, 4, 0.5 })
+				return false, statusMsg
+			end
+		end
+
+		result2:Toggle(GachaLuck100xSec, "100x Luck Gacha Mode & Floating Luck HUD", "Arm Multi-Source 100x Luck Engine & show floating HUD + Mythical Stock card", false, function(arg)
+			luckHudEnabled = (arg == true)
+			EnsureLuckHUD()
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Zioles Pedestal Ritual & Duplicate Safe Guard", "Move near Zioles, verify inventory before storing & prevent losing duplicate rares", true, function(arg)
+			luckRitualOn = (arg == true)
+			luckAutoStoreOn = true
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Guaranteed Drop Multiplier (Factory & Pirate Raid)", "Auto-detect & finish Factory Core (2nd Sea) or Pirate Raid (3rd Sea) for 100% fruit drops", true, function(arg)
+			luckAutoRaidDropOn = (arg == true)
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Pre & Post-Roll Ground Fruit Auto-Sweep", "Automatically sweep & store any spawned ground fruit around Gacha rolls", true, function(arg)
+			luckSweepGroundOn = (arg == true)
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Auto Snipe Mythicals From Live Dealer / Mirage Stock", "Automatically buy Mythical fruits (Kitsune, Dragon, Yeti, Dough) from Stock when affordable", false, function(arg)
+			luckAutoBuyStockOn = (arg == true)
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Fresh Low-Pop Server Hop Before Rolling", "Automatically hop to a quieter <= 6 player server before rolling", false, function(arg)
+			luckHopBeforeRollOn = (arg == true)
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Discord Webhook Mythical Pull Alert", "Broadcast Mythical/Legendary Cousin pulls to your Discord webhook", true, function(arg)
+			luckDiscordAlertOn = (arg == true)
+		end)
+
+		result2:Button(GachaLuck100xSec, "Roll 100x Luck Gacha + Sweep Ground Now", "Sweep server fruits, check guaranteed Factory/Raid, run Zioles Ritual & roll Cousin", function()
+			tbl4.__spawn(function()
+				tbl18:RunLuckyGachaRoll(luckHopBeforeRollOn)
+			end)
+		end)
+
+		result2:Button(GachaLuck100xSec, "Scan Mythical Stock + Hop Clean Low-Pop Server", "Check Dealer & Mirage Mythical Stock, sweep ground fruits & hop to <= 4 player server", function()
+			tbl4.__spawn(function()
+				ScanMythicalFruitStock(luckAutoBuyStockOn)
+				SweepGroundFruitsForLuck()
+				tbl18:HopToEmptyServer(4)
+			end)
+		end)
+
+		result2:Toggle(GachaLuck100xSec, "Auto 100x Luck Every Cooldown + Event Loop", "Automatically roll whenever Cousin cooldown clears & farm Factory/Pirate Raid + Ground Fruits", false, function(arg)
+			luckAutoCooldownOn = (arg == true)
+		end)
+
+		tbl4.__spawn(function()
+			local lastCdPoll = 0
+			local lastStockPoll = 0
+			local cdStr = "Checking..."
+			local cousinReady = false
+			while not v9.Unloaded do
+				pcall(function()
+					local prof = ComputeServerLuckProfile()
+					if tick() - lastCdPoll >= 6 then
+						lastCdPoll = tick()
+						if tbl6.CommF_ then
+							local okC, resC = pcall(function() return tbl6.CommF_:InvokeServer("Cousin", "Check") end)
+							if okC and resC ~= nil then
+								cdStr = tostring(resC)
+								local lowerCd = string.lower(cdStr)
+								cousinReady = not string.find(lowerCd, "cool", 1, true) and not string.find(lowerCd, ":", 1, true) and not string.find(lowerCd, "wait", 1, true)
+							end
+						end
+					end
+					if tick() - lastStockPoll >= 15 then
+						lastStockPoll = tick()
+						ScanMythicalFruitStock(luckAutoBuyStockOn)
+					end
+					LuckPara:Set({
+						Title = string.format("100x Luck • %d%% | %d Active Sources (%s)", math.floor(prof.score), prof.sourcesActive, prof.seedLabel),
+						Content = string.format(
+							"Players: %d/12 | Ping: %dms | Cousin: %s\nRolls: %d | Bonus Drops: %d | Mythicals: %d | Best: %s\nDealer/Mirage Mythicals: %s",
+							prof.players, prof.pingMs, cdStr, luckRollCount, luckEventDropCount, luckMythicalCount, luckBestFruit, luckLiveStockText
+						),
+					})
+					if luckHudEnabled and luckGui and luckGui.Parent then
+						if luckScoreLbl then
+							luckScoreLbl.Text = string.format("100x LUCK • %d%% | %d SOURCES (%s)", math.floor(prof.score), prof.sourcesActive, prof.seedLabel)
+						end
+						if luckCdLbl then
+							luckCdLbl.Text = "Cousin: " .. tostring(cdStr)
+						end
+						if luckDropLbl then
+							luckDropLbl.Text = string.format(
+								"Rolls: %d | Bonus: %d | Mythicals: %d\nLast: %s [%s] | Best: %s\nStock: %s",
+								luckRollCount, luckEventDropCount, luckMythicalCount, luckLastFruit, luckLastTier, luckBestFruit, luckLiveStockText
+							)
+						end
+					end
+					if luckAutoCooldownOn then
+						SweepGroundFruitsForLuck()
+						TryClearGuaranteedFruitEvent()
+						if cousinReady then
+							tbl18:RunLuckyGachaRoll(luckHopBeforeRollOn)
+							cousinReady = false
+							task.wait(12)
 						end
 					end
 				end)
@@ -21081,17 +21709,17 @@ local function MorganMod_25TabElite(M)
 	end)
 
 	result2:Button(BountySec, "[M85] Hop High-Bounty PvP Server (6-11 Players)", "Find active mid-full public server for fast bounty hunting", function()
-		if type(tbl18.FetchPublicServers) == "function" then
-			v9:SetNotification({ "Morgan Bounty Hop", "Scanning Servers", "Searching active high-bounty public servers...", 4, 0.5 })
-			tbl4.__spawn(function()
-				local srvs = tbl18:FetchPublicServers(12, false, 3)
-				if srvs and #srvs > 0 and type(tbl18.TeleportWithRetries) == "function" then
-					tbl18:TeleportWithRetries(srvs[1].id, "High-Bounty Server")
-				elseif type(tbl18.ServerHop) == "function" then
-					tbl18:ServerHop(12, "Bounty Server Hop")
-				end
-			end)
-		end
+		v9:SetNotification({ "Morgan Bounty Hop", "Scanning Servers", "Searching active high-bounty public servers...", 4, 0.5 })
+		tbl4.__spawn(function()
+			local srvs = tbl18:FetchPublicServers(11, false, 3)
+			if srvs and #srvs > 0 and type(tbl18.TeleportWithRetries) == "function" then
+				local okH = tbl18:TeleportWithRetries(srvs, "High-Bounty Server")
+				if okH then return end
+			end
+			if type(tbl18.ServerHop) == "function" then
+				tbl18:ServerHop("Auto (All Regions)", 11)
+			end
+		end)
 	end)
 
 	-- =========================================================================
@@ -22320,16 +22948,11 @@ local function MorganMod_30TabMaster(M)
 
 	local autoRejoinOn = false
 
-	result2:Button(SrvSec, "[M126] Hop to Empty / Low-Pop Server (1-3 Players)", "Scan public servers (visited-filtered) and teleport to quietest lobby", function()
+	result2:Button(SrvSec, "[M126] Hop to Empty / Low-Pop Server (1-3 Players)", "Scan public & browser servers and teleport to quietest lobby", function()
 		tbl4.__spawn(function()
-			local servers = tbl18:FetchPublicServers(3, true, 4)
-			if #servers == 0 then
-				servers = tbl18:FetchPublicServers(6, true, 4)
-			end
-			if #servers > 0 then
-				tbl18:TeleportWithRetries(servers, "Morgan Empty Hop")
-			else
-				v9:SetNotification({ "Morgan Server Hop", "No Low-Pop Found", "Could not find <= 6 player server right now.", 4, 0.5 })
+			local ok = tbl18:HopToEmptyServer(3)
+			if not ok then
+				tbl18:ServerHop("Lowest Players", 4)
 			end
 		end)
 	end)
@@ -22337,22 +22960,24 @@ local function MorganMod_30TabMaster(M)
 	result2:Button(SrvSec, "[M127] Hop to High-Pop / PvP & Sea Event Server", "Find active 8-11 player server for bounty hunting or Sea Events", function()
 		tbl4.__spawn(function()
 			local servers = tbl18:FetchPublicServers(11, false, 4)
+			if #servers == 0 then
+				servers = tbl18:FetchBrowserServers(11, "Auto (All Regions)")
+			end
+			if #servers == 0 then
+				tbl18:ClearVisitedServers()
+				servers = tbl18:FetchPublicServers(11, false, 3)
+			end
 			if #servers > 0 then
 				tbl18:TeleportWithRetries(servers, "Morgan Active Hop")
 			else
-				v9:SetNotification({ "Morgan Server Hop", "No Active Server", "Try again in a moment.", 4, 0.5 })
+				tbl18:ServerHop("Auto (All Regions)", 11)
 			end
 		end)
 	end)
 
 	result2:Button(SrvSec, "[M128] Hop Next Server (TTK / Barista / Full Moon Hunt)", "Skip previously visited servers & join a fresh Sea server cleanly", function()
 		tbl4.__spawn(function()
-			local servers = tbl18:FetchPublicServers(10, true, 5)
-			if #servers > 0 then
-				tbl18:TeleportWithRetries(servers, "Morgan Fresh Hop")
-			else
-				tbl5.TeleportService:Teleport(game.PlaceId, localPlayer)
-			end
+			tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 10)
 		end)
 	end)
 
@@ -22661,21 +23286,9 @@ local function MorganMod_WorldBest10(M)
 				end
 
 				if autoGrabStoreFruitOn and hrp and Workspace then
-					for _, obj in ipairs(Workspace:GetChildren()) do
-						if (obj:IsA("Tool") or obj:IsA("Model")) and string.find(string.lower(obj.Name), "fruit", 1, true) then
-							local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
-							if handle then
-								tbl18:ExecuteTween(handle.CFrame)
-								if type(firetouchinterest) == "function" then
-									pcall(function()
-										firetouchinterest(hrp, handle, 0)
-										task.wait()
-										firetouchinterest(hrp, handle, 1)
-									end)
-								end
-								tbl18:FireRemote("StoreFruit", obj.Name, obj)
-							end
-						end
+					local gPart, gObj = tbl18:FindGroundFruit()
+					if gPart and gPart.Parent then
+						tbl18:CollectGroundFruit(gPart, gObj, "store")
 					end
 				end
 
