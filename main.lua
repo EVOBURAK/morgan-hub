@@ -137,6 +137,26 @@ local function MorganCreateFallbackLib()
 	local lib = {
 		Unloaded = false,
 		_ActiveToggles = {},
+		_Controls = {},
+		_ActiveGui = nil,
+		_ScreenGuis = {
+			"MorganHub_StudioUI",
+			"MorganHub_Notifs",
+			"MorganHub_MiniBar",
+			"MorganHub_TradeHUD",
+			"MorganHub_DPS",
+			"MorganHub_Ambush",
+			"MorganHub_Ledger",
+			"MorganHub_MusicDeck",
+			"MorganHub_SpawnBanner",
+			"MorganHub_ComboHUD",
+			"MorganHub_BountyHUD",
+			"MorganHub_V4Radar",
+			"MorganHub_DungeonHUD",
+			"MorganHub_SeaHUD",
+			"MorganHub_UpdateChangelog",
+			"MorganHub_BootSplash",
+		},
 		_SetTheme = function(primary, secondary)
 			themeState.Primary = primary or themeState.Primary
 			themeState.Secondary = secondary or themeState.Secondary
@@ -154,6 +174,285 @@ local function MorganCreateFallbackLib()
 		end,
 		_ThemeState = themeState,
 	}
+
+	function lib:UnloadHub()
+		lib.Unloaded = true
+		pcall(function()
+			for _, name in ipairs(lib._ScreenGuis) do
+				for _, parentCand in ipairs({ guiParent, pg, game:GetService("CoreGui"), game:GetService("StarterGui") }) do
+					if parentCand then
+						local g = parentCand:FindFirstChild(name)
+						if g then g:Destroy() end
+					end
+				end
+			end
+		end)
+	end
+
+	function lib:RegisterControl(kind, title, getter, setter)
+		if type(title) ~= "string" or title == "" then return end
+		local key = tostring(kind) .. "::" .. title
+		lib._Controls[key] = {
+			kind = kind,
+			title = title,
+			get = getter,
+			set = setter,
+		}
+	end
+
+	function lib:ExportControlSnapshot()
+		local snap = {
+			toggles = {},
+			sliders = {},
+			dropdowns = {},
+			textboxes = {},
+		}
+		for _, ctrl in pairs(lib._Controls) do
+			local ok, val = pcall(ctrl.get)
+			if ok and val ~= nil then
+				if ctrl.kind == "Toggle" then
+					snap.toggles[ctrl.title] = (val == true)
+				elseif ctrl.kind == "Slider" then
+					snap.sliders[ctrl.title] = tonumber(val)
+				elseif ctrl.kind == "Dropdown" then
+					snap.dropdowns[ctrl.title] = val
+				elseif ctrl.kind == "Textbox" then
+					snap.textboxes[ctrl.title] = tostring(val)
+				end
+			end
+		end
+		return snap
+	end
+
+	function lib:RestoreControlSnapshot(snap)
+		if type(snap) ~= "table" then return 0 end
+		local restored = 0
+		local buckets = {
+			{ kind = "Slider", map = snap.sliders },
+			{ kind = "Dropdown", map = snap.dropdowns },
+			{ kind = "Textbox", map = snap.textboxes },
+			{ kind = "Toggle", map = snap.toggles },
+		}
+		for _, bucket in ipairs(buckets) do
+			if type(bucket.map) == "table" then
+				for title, val in pairs(bucket.map) do
+					local ctrl = lib._Controls[bucket.kind .. "::" .. tostring(title)]
+					if ctrl and type(ctrl.set) == "function" then
+						pcall(ctrl.set, val)
+						restored += 1
+					end
+				end
+			end
+		end
+		return restored
+	end
+
+	function lib:HasSeenUpdateChangelog(changelogId)
+		local id = tostring(changelogId or "")
+		if id == "" then return true end
+		local seen = false
+		pcall(function()
+			if _G.MORGAN_SEEN_CHANGELOG_ID == id then seen = true end
+			if type(getgenv) == "function" and getgenv().MORGAN_SEEN_CHANGELOG_ID == id then seen = true end
+			if not seen and type(isfile) == "function" and type(readfile) == "function" and isfile("MorganHub_SeenChangelogId.txt") then
+				local savedId = tostring(readfile("MorganHub_SeenChangelogId.txt") or ""):gsub("%s+", "")
+				if savedId == id then seen = true end
+			end
+		end)
+		return seen
+	end
+
+	function lib:MarkUpdateChangelogSeen(changelogId)
+		local id = tostring(changelogId or "")
+		if id == "" then return end
+		pcall(function()
+			_G.MORGAN_SEEN_CHANGELOG_ID = id
+			if type(getgenv) == "function" then
+				getgenv().MORGAN_SEEN_CHANGELOG_ID = id
+			end
+			if type(writefile) == "function" then
+				writefile("MorganHub_SeenChangelogId.txt", id)
+			end
+		end)
+	end
+
+	function lib:ShowUpdateChangelogModal(opts)
+		local cfg = type(opts) == "table" and opts or {}
+		local changelogId = tostring(cfg.id or cfg.version or "MorganHub_Update")
+		if not cfg.force and lib:HasSeenUpdateChangelog(changelogId) then
+			return false
+		end
+
+		local targetParent = pg or guiParent
+		if not targetParent then return false end
+		local oldModal = targetParent:FindFirstChild("MorganHub_UpdateChangelog")
+		if oldModal then oldModal:Destroy() end
+
+		local mGui = Instance.new("ScreenGui")
+		mGui.Name = "MorganHub_UpdateChangelog"
+		mGui.IgnoreGuiInset = true
+		mGui.ResetOnSpawn = false
+		mGui.DisplayOrder = 110
+		mGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+		mGui.Parent = targetParent
+
+		local backdrop = Instance.new("Frame", mGui)
+		backdrop.Size = UDim2.fromScale(1, 1)
+		backdrop.BackgroundColor3 = Color3.fromRGB(6, 4, 14)
+		backdrop.BackgroundTransparency = 0.42
+		backdrop.BorderSizePixel = 0
+		backdrop.ZIndex = 1
+
+		local card = Instance.new("Frame", backdrop)
+		card.AnchorPoint = Vector2.new(0.5, 0.5)
+		card.Position = UDim2.new(0.5, 0, 0.5, 0)
+		card.Size = UDim2.fromOffset(470, 355)
+		card.BackgroundColor3 = Color3.fromRGB(13, 8, 26)
+		card.BackgroundTransparency = 0.02
+		card.BorderSizePixel = 0
+		card.ZIndex = 2
+		Instance.new("UICorner", card).CornerRadius = UDim.new(0, 16)
+
+		local cStroke = Instance.new("UIStroke", card)
+		cStroke.Color = themeState.Primary
+		cStroke.Transparency = 0.1
+		cStroke.Thickness = 1.8
+
+		local cGrad = Instance.new("UIGradient", card)
+		cGrad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 13, 46)),
+			ColorSequenceKeypoint.new(0.55, Color3.fromRGB(12, 8, 24)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 11, 40)),
+		})
+		cGrad.Rotation = 135
+
+		local topBar = Instance.new("Frame", card)
+		topBar.Size = UDim2.new(1, 0, 0, 48)
+		topBar.BackgroundColor3 = Color3.fromRGB(24, 14, 46)
+		topBar.BackgroundTransparency = 0.1
+		topBar.BorderSizePixel = 0
+		topBar.ZIndex = 3
+		Instance.new("UICorner", topBar).CornerRadius = UDim.new(0, 16)
+
+		local badgeIcon = Instance.new("ImageLabel", topBar)
+		badgeIcon.AnchorPoint = Vector2.new(0, 0.5)
+		badgeIcon.Position = UDim2.new(0, 14, 0.5, 0)
+		badgeIcon.Size = UDim2.fromOffset(28, 28)
+		badgeIcon.BackgroundTransparency = 1
+		badgeIcon.ScaleType = Enum.ScaleType.Crop
+		badgeIcon.ZIndex = 4
+		Instance.new("UICorner", badgeIcon).CornerRadius = UDim.new(0, 8)
+		MorganBindAssetImage(badgeIcon, MORGAN_LOGO_ID, true)
+
+		local hdrTitle = Instance.new("TextLabel", topBar)
+		hdrTitle.Position = UDim2.fromOffset(50, 7)
+		hdrTitle.Size = UDim2.new(1, -110, 0, 18)
+		hdrTitle.BackgroundTransparency = 1
+		hdrTitle.Text = tostring(cfg.title or "Morgan Hub Update Installed!")
+		hdrTitle.TextColor3 = Color3.fromRGB(250, 246, 255)
+		hdrTitle.TextSize = 14
+		hdrTitle.Font = Enum.Font.GothamBlack
+		hdrTitle.TextXAlignment = Enum.TextXAlignment.Left
+		hdrTitle.ZIndex = 4
+
+		local hdrSub = Instance.new("TextLabel", topBar)
+		hdrSub.Position = UDim2.fromOffset(50, 25)
+		hdrSub.Size = UDim2.new(1, -110, 0, 14)
+		hdrSub.BackgroundTransparency = 1
+		hdrSub.Text = tostring(cfg.subtitle or ("Version " .. changelogId .. " • Settings Auto-Restored"))
+		hdrSub.TextColor3 = Color3.fromRGB(167, 243, 208)
+		hdrSub.TextSize = 10
+		hdrSub.Font = Enum.Font.GothamBold
+		hdrSub.TextXAlignment = Enum.TextXAlignment.Left
+		hdrSub.ZIndex = 4
+
+		local xBtn = Instance.new("TextButton", topBar)
+		xBtn.AnchorPoint = Vector2.new(1, 0.5)
+		xBtn.Position = UDim2.new(1, -12, 0.5, 0)
+		xBtn.Size = UDim2.fromOffset(28, 24)
+		xBtn.BackgroundColor3 = Color3.fromRGB(48, 26, 82)
+		xBtn.Text = "×"
+		xBtn.TextColor3 = Color3.fromRGB(246, 238, 255)
+		xBtn.TextSize = 16
+		xBtn.Font = Enum.Font.GothamBold
+		xBtn.AutoButtonColor = false
+		xBtn.ZIndex = 5
+		Instance.new("UICorner", xBtn).CornerRadius = UDim.new(0, 7)
+
+		local scrollNotes = Instance.new("ScrollingFrame", card)
+		scrollNotes.Position = UDim2.fromOffset(14, 58)
+		scrollNotes.Size = UDim2.new(1, -28, 1, -122)
+		scrollNotes.BackgroundColor3 = Color3.fromRGB(18, 11, 34)
+		scrollNotes.BackgroundTransparency = 0.25
+		scrollNotes.BorderSizePixel = 0
+		scrollNotes.ScrollBarThickness = 3
+		scrollNotes.ScrollBarImageColor3 = themeState.Primary
+		scrollNotes.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		scrollNotes.CanvasSize = UDim2.new(0, 0, 0, 0)
+		scrollNotes.ZIndex = 3
+		Instance.new("UICorner", scrollNotes).CornerRadius = UDim.new(0, 10)
+		local sStroke = Instance.new("UIStroke", scrollNotes)
+		sStroke.Color = Color3.fromRGB(122, 84, 186)
+		sStroke.Transparency = 0.5
+		sStroke.Thickness = 1
+		local sPad = Instance.new("UIPadding", scrollNotes)
+		sPad.PaddingTop = UDim.new(0, 10)
+		sPad.PaddingBottom = UDim.new(0, 10)
+		sPad.PaddingLeft = UDim.new(0, 12)
+		sPad.PaddingRight = UDim.new(0, 12)
+
+		local bodyLbl = Instance.new("TextLabel", scrollNotes)
+		bodyLbl.Size = UDim2.new(1, 0, 0, 0)
+		bodyLbl.AutomaticSize = Enum.AutomaticSize.Y
+		bodyLbl.BackgroundTransparency = 1
+		bodyLbl.TextWrapped = true
+		bodyLbl.TextXAlignment = Enum.TextXAlignment.Left
+		bodyLbl.TextYAlignment = Enum.TextYAlignment.Top
+		bodyLbl.TextColor3 = Color3.fromRGB(238, 234, 255)
+		bodyLbl.TextSize = 11
+		bodyLbl.Font = Enum.Font.Gotham
+		bodyLbl.Text = tostring(cfg.notes or "• What's New updated.")
+		bodyLbl.ZIndex = 4
+
+		local dismissBtn = Instance.new("TextButton", card)
+		dismissBtn.AnchorPoint = Vector2.new(0.5, 1)
+		dismissBtn.Position = UDim2.new(0.5, 0, 1, -14)
+		dismissBtn.Size = UDim2.new(1, -28, 0, 36)
+		dismissBtn.BackgroundColor3 = themeState.Primary
+		dismissBtn.Text = "Got It — Don't Show Again For This Update"
+		dismissBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		dismissBtn.TextSize = 12
+		dismissBtn.Font = Enum.Font.GothamBold
+		dismissBtn.AutoButtonColor = false
+		dismissBtn.ZIndex = 4
+		Instance.new("UICorner", dismissBtn).CornerRadius = UDim.new(0, 9)
+
+		local function closeAndRemember()
+			lib:MarkUpdateChangelogSeen(changelogId)
+			if type(cfg.onDismiss) == "function" then
+				pcall(cfg.onDismiss, changelogId)
+			end
+			pcall(function()
+				TweenService:Create(card, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Size = UDim2.fromOffset(440, 320),
+					BackgroundTransparency = 1,
+				}):Play()
+				task.wait(0.18)
+				if mGui and mGui.Parent then mGui:Destroy() end
+			end)
+		end
+
+		dismissBtn.MouseButton1Click:Connect(closeAndRemember)
+		xBtn.MouseButton1Click:Connect(closeAndRemember)
+
+		card.Size = UDim2.fromOffset(430, 315)
+		pcall(function()
+			TweenService:Create(card, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
+				Size = UDim2.fromOffset(470, 355),
+			}):Play()
+		end)
+		return true
+	end
 
 	function lib:SetNotification(cfg)
 		pcall(function()
@@ -291,8 +590,8 @@ local function MorganCreateFallbackLib()
 		sg:SetAttribute("MorganCustomFallback", true)
 		sg.Parent = guiParent or pg
 
-		local FULL_W, FULL_H = 824, 530
-		local MIN_W, MIN_H = 290, 50
+		local FULL_W, FULL_H = 846, 544
+		local MIN_W, MIN_H = 296, 52
 
 		local initCam = workspace.CurrentCamera
 		local initVp = initCam and initCam.ViewportSize or Vector2.new(1280, 720)
@@ -309,26 +608,41 @@ local function MorganCreateFallbackLib()
 			math.max(12, math.floor((initVp.Y - FULL_H * initScale) * 0.5))
 		)
 		main.Size = UDim2.fromOffset(FULL_W, FULL_H)
-		main.BackgroundColor3 = Color3.fromRGB(9, 6, 17)
-		main.BackgroundTransparency = 0.02
+		main.BackgroundColor3 = Color3.fromRGB(8, 5, 16)
+		main.BackgroundTransparency = 0.01
 		main.BorderSizePixel = 0
 		main.ClipsDescendants = true
 		main.ZIndex = 1
-		Instance.new("UICorner", main).CornerRadius = UDim.new(0, 14)
+		Instance.new("UICorner", main).CornerRadius = UDim.new(0, 16)
 
 		local mainStroke = Instance.new("UIStroke", main)
 		mainStroke.Name = "MorganWindowStroke"
 		mainStroke.Color = Color3.fromRGB(255, 255, 255)
-		mainStroke.Transparency = 0.14
-		mainStroke.Thickness = 1.7
+		mainStroke.Transparency = 0.12
+		mainStroke.Thickness = 1.9
 
 		local mainStrokeGrad = Instance.new("UIGradient", mainStroke)
 		mainStrokeGrad.Color = ColorSequence.new({
 			ColorSequenceKeypoint.new(0, themeState.Primary),
-			ColorSequenceKeypoint.new(0.5, themeState.Secondary),
-			ColorSequenceKeypoint.new(1, Color3.fromRGB(238, 215, 255)),
+			ColorSequenceKeypoint.new(0.45, Color3.fromRGB(96, 165, 250)),
+			ColorSequenceKeypoint.new(0.75, themeState.Secondary),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(244, 224, 255)),
 		})
 		mainStrokeGrad.Rotation = 32
+
+		local topShimmer = Instance.new("Frame", main)
+		topShimmer.Name = "TopEnergyLine"
+		topShimmer.Size = UDim2.new(1, 0, 0, 2)
+		topShimmer.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		topShimmer.BorderSizePixel = 0
+		topShimmer.ZIndex = 12
+		local topShimmerGrad = Instance.new("UIGradient", topShimmer)
+		topShimmerGrad.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(16, 10, 32)),
+			ColorSequenceKeypoint.new(0.35, themeState.Primary),
+			ColorSequenceKeypoint.new(0.65, Color3.fromRGB(56, 189, 248)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(16, 10, 32)),
+		})
 
 		-- Crisp Full-Panel Background Artwork (92647074735439, zero loop-tween lag)
 		local panelBg = Instance.new("ImageLabel", main)
@@ -444,9 +758,9 @@ local function MorganCreateFallbackLib()
 		updateBtn.Name = "UpdateBadge"
 		updateBtn.AnchorPoint = Vector2.new(1, 0.5)
 		updateBtn.Position = UDim2.new(1, -228, 0.5, 0)
-		updateBtn.Size = UDim2.fromOffset(108, 26)
+		updateBtn.Size = UDim2.fromOffset(124, 26)
 		updateBtn.BackgroundColor3 = Color3.fromRGB(28, 17, 52)
-		updateBtn.Text = "v4.3 • GitHub"
+		updateBtn.Text = "Morgan Hub • GitHub"
 		updateBtn.TextColor3 = Color3.fromRGB(224, 210, 255)
 		updateBtn.TextSize = 10
 		updateBtn.Font = Enum.Font.GothamBold
@@ -460,12 +774,12 @@ local function MorganCreateFallbackLib()
 
 		updateBtn.MouseEnter:Connect(function()
 			pcall(function()
-				TweenService:Create(updateBtn, TweenInfo.new(0.14), { Size = UDim2.fromOffset(112, 27) }):Play()
+				TweenService:Create(updateBtn, TweenInfo.new(0.14), { Size = UDim2.fromOffset(128, 27) }):Play()
 			end)
 		end)
 		updateBtn.MouseLeave:Connect(function()
 			pcall(function()
-				TweenService:Create(updateBtn, TweenInfo.new(0.14), { Size = UDim2.fromOffset(108, 26) }):Play()
+				TweenService:Create(updateBtn, TweenInfo.new(0.14), { Size = UDim2.fromOffset(124, 26) }):Play()
 			end)
 		end)
 		updateBtn.MouseButton1Click:Connect(function()
@@ -475,7 +789,7 @@ local function MorganCreateFallbackLib()
 		end)
 		function lib._SetUpdateBadge(badgeText, isNew)
 			pcall(function()
-				updateBtn.Text = tostring(badgeText or "v4.3 • GitHub")
+				updateBtn.Text = tostring(badgeText or "Morgan Hub • GitHub")
 				if isNew then
 					TweenService:Create(updateBtn, TweenInfo.new(0.22), {
 						BackgroundColor3 = Color3.fromRGB(16, 78, 56),
@@ -634,7 +948,7 @@ local function MorganCreateFallbackLib()
 		tabSearchBox.Position = UDim2.fromOffset(9, 0)
 		tabSearchBox.Size = UDim2.new(1, -18, 1, 0)
 		tabSearchBox.BackgroundTransparency = 1
-		tabSearchBox.PlaceholderText = "Search 21 tabs..."
+		tabSearchBox.PlaceholderText = "Search 30 tabs..."
 		tabSearchBox.Text = ""
 		tabSearchBox.TextColor3 = Color3.fromRGB(244, 238, 255)
 		tabSearchBox.PlaceholderColor3 = Color3.fromRGB(165, 145, 206)
@@ -761,8 +1075,39 @@ local function MorganCreateFallbackLib()
 		pageBarLine.BorderSizePixel = 0
 		pageBarLine.ZIndex = 6
 
+		local activeTabIconWrap = Instance.new("Frame", pageBar)
+		activeTabIconWrap.AnchorPoint = Vector2.new(0, 0.5)
+		activeTabIconWrap.Position = UDim2.new(0, 10, 0.5, 0)
+		activeTabIconWrap.Size = UDim2.fromOffset(20, 20)
+		activeTabIconWrap.BackgroundColor3 = Color3.fromRGB(36, 20, 68)
+		activeTabIconWrap.BorderSizePixel = 0
+		activeTabIconWrap.ZIndex = 6
+		Instance.new("UICorner", activeTabIconWrap).CornerRadius = UDim.new(0, 6)
+		local activeTabIconStroke = Instance.new("UIStroke", activeTabIconWrap)
+		activeTabIconStroke.Color = themeState.Primary
+		activeTabIconStroke.Transparency = 0.25
+		activeTabIconStroke.Thickness = 1
+
+		local activeTabGlyph = Instance.new("TextLabel", activeTabIconWrap)
+		activeTabGlyph.Size = UDim2.fromScale(1, 1)
+		activeTabGlyph.BackgroundTransparency = 1
+		activeTabGlyph.Text = "⌂"
+		activeTabGlyph.TextColor3 = Color3.fromRGB(246, 240, 255)
+		activeTabGlyph.TextSize = 11
+		activeTabGlyph.Font = Enum.Font.GothamBold
+		activeTabGlyph.ZIndex = 7
+
+		local activeTabImg = Instance.new("ImageLabel", activeTabIconWrap)
+		activeTabImg.Size = UDim2.fromOffset(14, 14)
+		activeTabImg.AnchorPoint = Vector2.new(0.5, 0.5)
+		activeTabImg.Position = UDim2.fromScale(0.5, 0.5)
+		activeTabImg.BackgroundTransparency = 1
+		activeTabImg.ScaleType = Enum.ScaleType.Fit
+		activeTabImg.ImageColor3 = Color3.fromRGB(255, 255, 255)
+		activeTabImg.ZIndex = 8
+
 		local activeTabBreadcrumb = Instance.new("TextLabel", pageBar)
-		activeTabBreadcrumb.Position = UDim2.fromOffset(12, 0)
+		activeTabBreadcrumb.Position = UDim2.fromOffset(36, 0)
 		activeTabBreadcrumb.Size = UDim2.new(0.42, 0, 1, 0)
 		activeTabBreadcrumb.BackgroundTransparency = 1
 		activeTabBreadcrumb.Text = "Home"
@@ -1209,36 +1554,36 @@ local function MorganCreateFallbackLib()
 		local tabEntries = {}
 		local nextTabOrder = 1
 		local tabMetaByName = {
-			["Home"] = { tag = "HM" },
-			["Auto Farm"] = { tag = "FM" },
-			["Bosses"] = { tag = "BS" },
-			["Quests & Items"] = { tag = "QS" },
-			["Chest Farm"] = { tag = "CH" },
-			["Event & Pumpkin"] = { tag = "EV" },
-			["Fishing"] = { tag = "FS" },
-			["Fruit & Perms"] = { tag = "FR" },
-			["Sea Events"] = { tag = "SE" },
-			["Raids & Trial"] = { tag = "RD" },
-			["Race V2-V4"] = { tag = "RC" },
-			["Stats"] = { tag = "ST" },
-			["Teleport"] = { tag = "TP" },
-			["Shop & Gacha"] = { tag = "SH" },
-			["PvP Aimbot"] = { tag = "PV" },
-			["Combo & Macro"] = { tag = "CB" },
-			["Anti-Kill"] = { tag = "AK" },
-			["ESP & Tracker"] = { tag = "ES" },
-			["Trade & Guard"] = { tag = "TR" },
-			["Music & Vibe"] = { tag = "MU" },
-			["Sky & Settings"] = { tag = "UX" },
-			["Bounty & Ken HUD"] = { tag = "BK" },
-			["Mirage & V4 Trial"] = { tag = "V4" },
-			["Discord Webhook"] = { tag = "DC" },
-			["Mod Profiles"] = { tag = "PR" },
-			["Dungeons"] = { tag = "DG" },
-			["Secret Quests"] = { tag = "SQ" },
-			["Boat & Anchor"] = { tag = "BA" },
-			["Mastery & Bones"] = { tag = "MF" },
-			["Server & Hop"] = { tag = "SV" },
+			["Home"] = { tag = "HM", glyph = "⌂", icon = "10734942198", accent = Color3.fromRGB(168, 85, 247) },
+			["Auto Farm"] = { tag = "FM", glyph = "⚔", icon = "10723407389", accent = Color3.fromRGB(244, 63, 94) },
+			["Bosses"] = { tag = "BS", glyph = "♛", icon = "10734949856", accent = Color3.fromRGB(245, 158, 11) },
+			["Quests & Items"] = { tag = "QS", glyph = "❖", icon = "10734923549", accent = Color3.fromRGB(56, 189, 248) },
+			["Chest Farm"] = { tag = "CH", glyph = "◈", icon = "10734952273", accent = Color3.fromRGB(250, 204, 21) },
+			["Event & Pumpkin"] = { tag = "EV", glyph = "✦", icon = "10734920149", accent = Color3.fromRGB(249, 115, 22) },
+			["Fishing"] = { tag = "FS", glyph = "≈", icon = "16175025368", accent = Color3.fromRGB(34, 211, 238) },
+			["Fruit & Perms"] = { tag = "FR", glyph = "❁", icon = "10734952273", accent = Color3.fromRGB(217, 70, 239) },
+			["Sea Events"] = { tag = "SE", glyph = "⚓", icon = "16175025368", accent = Color3.fromRGB(14, 165, 233) },
+			["Raids & Trial"] = { tag = "RD", glyph = "⚡", icon = "10723346959", accent = Color3.fromRGB(234, 179, 8) },
+			["Race V2-V4"] = { tag = "RC", glyph = "☽", icon = "10734949856", accent = Color3.fromRGB(129, 140, 248) },
+			["Stats"] = { tag = "ST", glyph = "▤", icon = "10734966248", accent = Color3.fromRGB(16, 185, 129) },
+			["Teleport"] = { tag = "TP", glyph = "⌖", icon = "10734910680", accent = Color3.fromRGB(45, 212, 191) },
+			["Shop & Gacha"] = { tag = "SH", glyph = "$", icon = "10734952273", accent = Color3.fromRGB(52, 211, 153) },
+			["PvP Aimbot"] = { tag = "PV", glyph = "◎", icon = "10723407389", accent = Color3.fromRGB(239, 68, 68) },
+			["Combo & Macro"] = { tag = "CB", glyph = "⌘", icon = "10723346959", accent = Color3.fromRGB(192, 132, 252) },
+			["Anti-Kill"] = { tag = "AK", glyph = "⛨", icon = "10734942198", accent = Color3.fromRGB(34, 197, 94) },
+			["ESP & Tracker"] = { tag = "ES", glyph = "◉", icon = "11447063791", accent = Color3.fromRGB(59, 130, 246) },
+			["Trade & Guard"] = { tag = "TR", glyph = "⚖", icon = "10734922324", accent = Color3.fromRGB(163, 230, 53) },
+			["Music & Vibe"] = { tag = "MU", glyph = "♫", icon = "10734936404", accent = Color3.fromRGB(236, 72, 153) },
+			["Sky & Settings"] = { tag = "UX", glyph = "⚙", icon = "10734950309", accent = Color3.fromRGB(148, 163, 184) },
+			["Bounty & Ken HUD"] = { tag = "BK", glyph = "☠", icon = "10734941499", accent = Color3.fromRGB(244, 63, 94) },
+			["Mirage & V4 Trial"] = { tag = "V4", glyph = "◆", icon = "10734949856", accent = Color3.fromRGB(56, 189, 248) },
+			["Discord Webhook"] = { tag = "DC", glyph = "✆", icon = "10734886202", accent = Color3.fromRGB(99, 102, 241) },
+			["Mod Profiles"] = { tag = "PR", glyph = "★", icon = "10734950309", accent = Color3.fromRGB(168, 85, 247) },
+			["Dungeons"] = { tag = "DG", glyph = "♜", icon = "10734941499", accent = Color3.fromRGB(249, 115, 22) },
+			["Secret Quests"] = { tag = "SQ", glyph = "🗝", icon = "10734898355", accent = Color3.fromRGB(251, 191, 36) },
+			["Boat & Anchor"] = { tag = "BA", glyph = "⛵", icon = "16175025368", accent = Color3.fromRGB(6, 182, 212) },
+			["Mastery & Bones"] = { tag = "MF", glyph = "🔥", icon = "10734920149", accent = Color3.fromRGB(244, 114, 182) },
+			["Server & Hop"] = { tag = "SV", glyph = "🌐", icon = "10734943902", accent = Color3.fromRGB(16, 185, 129) },
 		}
 
 		do
@@ -1250,6 +1595,7 @@ local function MorganCreateFallbackLib()
 					return
 				end
 				mainStrokeGrad.Rotation = (mainStrokeGrad.Rotation + dt * 16) % 360
+				topShimmerGrad.Offset = Vector2.new(((os.clock() * 0.45) % 2) - 1, 0)
 			end)
 		end
 
@@ -1263,23 +1609,30 @@ local function MorganCreateFallbackLib()
 		local function refreshTabStyles(activeBtn, animateActive)
 			for _, entry in ipairs(tabEntries) do
 				local isAct = (entry.btn == activeBtn)
+				local tabAcc = entry.accentColor or themeState.Primary
 				if entry.grad then
 					entry.grad.Enabled = isAct
 					entry.grad.Color = ColorSequence.new({
-						ColorSequenceKeypoint.new(0, themeState.Primary),
-						ColorSequenceKeypoint.new(0.45, themeState.TabAccentColor),
-						ColorSequenceKeypoint.new(1, Color3.fromRGB(22, 13, 42)),
+						ColorSequenceKeypoint.new(0, tabAcc),
+						ColorSequenceKeypoint.new(0.48, themeState.TabAccentColor),
+						ColorSequenceKeypoint.new(1, Color3.fromRGB(20, 12, 38)),
 					})
 				end
 				entry.lbl.TextColor3 = isAct and Color3.fromRGB(255, 252, 255) or Color3.fromRGB(194, 182, 224)
 				entry.lbl.Font = isAct and Enum.Font.GothamBold or Enum.Font.GothamMedium
-				entry.stroke.Color = isAct and themeState.Primary or Color3.fromRGB(115, 82, 175)
+				entry.stroke.Color = isAct and tabAcc or Color3.fromRGB(115, 82, 175)
 				if entry.badge then
-					entry.badge.BackgroundColor3 = isAct and themeState.Primary or Color3.fromRGB(30, 19, 54)
-					entry.badge.BackgroundTransparency = isAct and 0.08 or 0.25
-					entry.badgeLbl.TextColor3 = isAct and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(184, 162, 228)
-					entry.badgeStroke.Color = isAct and Color3.fromRGB(255, 235, 255) or themeState.Primary
-					entry.badgeStroke.Transparency = isAct and 0.18 or 0.65
+					entry.badge.BackgroundColor3 = isAct and tabAcc or Color3.fromRGB(28, 17, 50)
+					entry.badge.BackgroundTransparency = isAct and 0.08 or 0.18
+					if entry.badgeImg then
+						entry.badgeImg.ImageColor3 = isAct and Color3.fromRGB(255, 255, 255) or tabAcc
+						entry.badgeImg.ImageTransparency = isAct and 0 or 0.12
+					end
+					if entry.badgeLbl then
+						entry.badgeLbl.TextColor3 = isAct and Color3.fromRGB(255, 255, 255) or tabAcc
+					end
+					entry.badgeStroke.Color = isAct and Color3.fromRGB(255, 240, 255) or tabAcc
+					entry.badgeStroke.Transparency = isAct and 0.12 or 0.55
 				end
 
 				if isAct then
@@ -1290,23 +1643,23 @@ local function MorganCreateFallbackLib()
 					if animateActive then
 						entry.accent.Size = UDim2.fromOffset(3, 4)
 						entry.chev.Position = UDim2.new(1, -13, 0.5, 0)
-						entry.lbl.Position = UDim2.fromOffset(40, 0)
+						entry.lbl.Position = UDim2.fromOffset(42, 0)
 						pcall(function()
-							TweenService:Create(entry.btn, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.08 }):Play()
-							TweenService:Create(entry.stroke, TweenInfo.new(0.18), { Transparency = 0.14 }):Play()
+							TweenService:Create(entry.btn, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), { BackgroundTransparency = 0.06 }):Play()
+							TweenService:Create(entry.stroke, TweenInfo.new(0.18), { Transparency = 0.12 }):Play()
 							TweenService:Create(entry.accent, TweenInfo.new(0.24, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(3, 18) }):Play()
-							TweenService:Create(entry.lbl, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(36, 0) }):Play()
+							TweenService:Create(entry.lbl, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), { Position = UDim2.fromOffset(38, 0) }):Play()
 							TweenService:Create(entry.chev, TweenInfo.new(0.20, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.new(1, -7, 0.5, 0) }):Play()
 							if entry.badge then
-								entry.badge.Size = UDim2.fromOffset(23, 23)
-								TweenService:Create(entry.badge, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(20, 20) }):Play()
+								entry.badge.Size = UDim2.fromOffset(25, 25)
+								TweenService:Create(entry.badge, TweenInfo.new(0.22, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(22, 22) }):Play()
 							end
 						end)
 					else
-						entry.btn.BackgroundTransparency = 0.08
-						entry.stroke.Transparency = 0.14
+						entry.btn.BackgroundTransparency = 0.06
+						entry.stroke.Transparency = 0.12
 						entry.accent.Size = UDim2.fromOffset(3, 18)
-						entry.lbl.Position = UDim2.fromOffset(36, 0)
+						entry.lbl.Position = UDim2.fromOffset(38, 0)
 						entry.chev.Position = UDim2.new(1, -7, 0.5, 0)
 					end
 				else
@@ -1318,7 +1671,7 @@ local function MorganCreateFallbackLib()
 							BackgroundTransparency = 0.90,
 						}):Play()
 						TweenService:Create(entry.stroke, TweenInfo.new(0.15), { Transparency = 0.94 }):Play()
-						TweenService:Create(entry.lbl, TweenInfo.new(0.15), { Position = UDim2.fromOffset(35, 0) }):Play()
+						TweenService:Create(entry.lbl, TweenInfo.new(0.15), { Position = UDim2.fromOffset(37, 0) }):Play()
 					end)
 				end
 			end
@@ -1334,20 +1687,23 @@ local function MorganCreateFallbackLib()
 		function winObj:CreateTab(tCfg)
 			local tName = tostring((type(tCfg) == "table" and tCfg.Name) or tCfg or "Tab")
 			local meta = tabMetaByName[tName]
-			local shortTag = (meta and meta.tag) or string.upper(string.sub(tName, 1, 2))
+			local tabAccentCol = (meta and meta.accent) or themeState.Primary
+			local glyphIcon = (meta and meta.glyph) or string.upper(string.sub(tName, 1, 2))
+			local rawIconArg = (type(tCfg) == "table" and tCfg.Icon) or (meta and meta.icon) or ""
+			local iconNum = tostring(rawIconArg):match("%d+") or "10734942198"
 			local curTabOrder = nextTabOrder
 			nextTabOrder += 1
 
 			local tabBtn = Instance.new("TextButton", tabBar)
 			tabBtn.Name = "Tab_" .. tName
 			tabBtn.LayoutOrder = curTabOrder
-			tabBtn.Size = UDim2.new(1, 0, 0, 32)
+			tabBtn.Size = UDim2.new(1, 0, 0, 34)
 			tabBtn.BackgroundColor3 = Color3.fromRGB(22, 14, 38)
 			tabBtn.BackgroundTransparency = 0.90
 			tabBtn.Text = ""
 			tabBtn.AutoButtonColor = false
 			tabBtn.ZIndex = 5
-			Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 8)
+			Instance.new("UICorner", tabBtn).CornerRadius = UDim.new(0, 9)
 
 			local tbGrad = Instance.new("UIGradient", tabBtn)
 			tbGrad.Enabled = false
@@ -1369,31 +1725,54 @@ local function MorganCreateFallbackLib()
 			Instance.new("UICorner", tbAccent).CornerRadius = UDim.new(1, 0)
 
 			local badge = Instance.new("Frame", tabBtn)
+			badge.Name = "TabIconBadge"
 			badge.AnchorPoint = Vector2.new(0, 0.5)
 			badge.Position = UDim2.new(0, 9, 0.5, 0)
-			badge.Size = UDim2.fromOffset(20, 20)
-			badge.BackgroundColor3 = Color3.fromRGB(30, 19, 54)
-			badge.BackgroundTransparency = 0.25
+			badge.Size = UDim2.fromOffset(22, 22)
+			badge.BackgroundColor3 = Color3.fromRGB(28, 17, 50)
+			badge.BackgroundTransparency = 0.18
 			badge.BorderSizePixel = 0
 			badge.ZIndex = 6
-			Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 6)
+			Instance.new("UICorner", badge).CornerRadius = UDim.new(0, 7)
 			local badgeStroke = Instance.new("UIStroke", badge)
-			badgeStroke.Color = themeState.Primary
-			badgeStroke.Transparency = 0.65
-			badgeStroke.Thickness = 1
+			badgeStroke.Color = tabAccentCol
+			badgeStroke.Transparency = 0.55
+			badgeStroke.Thickness = 1.1
 
 			local badgeLbl = Instance.new("TextLabel", badge)
+			badgeLbl.Name = "TabFallbackGlyph"
 			badgeLbl.Size = UDim2.fromScale(1, 1)
 			badgeLbl.BackgroundTransparency = 1
-			badgeLbl.Text = shortTag
-			badgeLbl.TextColor3 = Color3.fromRGB(184, 162, 228)
-			badgeLbl.TextSize = 8
-			badgeLbl.Font = Enum.Font.GothamBlack
+			badgeLbl.Text = glyphIcon
+			badgeLbl.TextColor3 = tabAccentCol
+			badgeLbl.TextSize = 11
+			badgeLbl.Font = Enum.Font.GothamBold
 			badgeLbl.ZIndex = 7
 
+			local badgeImg = Instance.new("ImageLabel", badge)
+			badgeImg.Name = "TabLogoImage"
+			badgeImg.AnchorPoint = Vector2.new(0.5, 0.5)
+			badgeImg.Position = UDim2.fromScale(0.5, 0.5)
+			badgeImg.Size = UDim2.fromOffset(14, 14)
+			badgeImg.BackgroundTransparency = 1
+			badgeImg.ScaleType = Enum.ScaleType.Fit
+			badgeImg.ImageColor3 = tabAccentCol
+			badgeImg.ZIndex = 8
+			pcall(function()
+				badgeImg.Image = "rbxassetid://" .. iconNum
+				if badgeImg.IsLoaded then
+					badgeLbl.Visible = false
+				end
+				badgeImg:GetPropertyChangedSignal("IsLoaded"):Connect(function()
+					if badgeImg.IsLoaded then
+						badgeLbl.Visible = false
+					end
+				end)
+			end)
+
 			local tbLbl = Instance.new("TextLabel", tabBtn)
-			tbLbl.Position = UDim2.fromOffset(35, 0)
-			tbLbl.Size = UDim2.new(1, -50, 1, 0)
+			tbLbl.Position = UDim2.fromOffset(37, 0)
+			tbLbl.Size = UDim2.new(1, -52, 1, 0)
 			tbLbl.BackgroundTransparency = 1
 			tbLbl.Text = tName
 			tbLbl.TextColor3 = Color3.fromRGB(194, 182, 224)
@@ -1438,18 +1817,34 @@ local function MorganCreateFallbackLib()
 				grad = tbGrad,
 				lbl = tbLbl,
 				accent = tbAccent,
+				accentColor = tabAccentCol,
 				stroke = tbStroke,
 				badge = badge,
+				badgeImg = badgeImg,
 				badgeLbl = badgeLbl,
 				badgeStroke = badgeStroke,
 				chev = chevLbl,
 				page = page,
 			})
 
+			local function applyBreadcrumbLogo()
+				pcall(function()
+					activeTabBreadcrumb.Text = tName
+					activeTabIconWrap.BackgroundColor3 = tabAccentCol
+					activeTabIconStroke.Color = Color3.fromRGB(255, 240, 255)
+					activeTabGlyph.Text = glyphIcon
+					activeTabGlyph.Visible = true
+					activeTabImg.Image = "rbxassetid://" .. iconNum
+					if activeTabImg.IsLoaded then
+						activeTabGlyph.Visible = false
+					end
+				end)
+			end
+
 			if not firstTabPage then
 				firstTabPage = page
 				activeTabBtnRef = tabBtn
-				activeTabBreadcrumb.Text = tName
+				applyBreadcrumbLogo()
 				refreshTabStyles(tabBtn, false)
 			end
 
@@ -1471,10 +1866,10 @@ local function MorganCreateFallbackLib()
 						}):Play()
 						TweenService:Create(tbStroke, TweenInfo.new(0.15), { Transparency = 0.48 }):Play()
 						TweenService:Create(tbLbl, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-							Position = UDim2.fromOffset(39, 0),
+							Position = UDim2.fromOffset(41, 0),
 						}):Play()
 						TweenService:Create(badge, TweenInfo.new(0.15, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-							Size = UDim2.fromOffset(22, 22),
+							Size = UDim2.fromOffset(24, 24),
 						}):Play()
 					end)
 				end
@@ -1489,10 +1884,10 @@ local function MorganCreateFallbackLib()
 						}):Play()
 						TweenService:Create(tbStroke, TweenInfo.new(0.15), { Transparency = 0.94 }):Play()
 						TweenService:Create(tbLbl, TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
-							Position = UDim2.fromOffset(35, 0),
+							Position = UDim2.fromOffset(37, 0),
 						}):Play()
 						TweenService:Create(badge, TweenInfo.new(0.15), {
-							Size = UDim2.fromOffset(20, 20),
+							Size = UDim2.fromOffset(22, 22),
 						}):Play()
 					end)
 				end
@@ -1508,14 +1903,14 @@ local function MorganCreateFallbackLib()
 				page.Position = UDim2.new(0, 26, 0, 0)
 				page.Visible = true
 				activeTabBtnRef = tabBtn
-				activeTabBreadcrumb.Text = tName
-				activeTabBreadcrumb.Position = UDim2.fromOffset(22, 0)
+				applyBreadcrumbLogo()
+				activeTabBreadcrumb.Position = UDim2.fromOffset(44, 0)
 				pcall(function()
 					TweenService:Create(page, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						Position = UDim2.new(0, 0, 0, 0),
 					}):Play()
 					TweenService:Create(activeTabBreadcrumb, TweenInfo.new(0.18, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
-						Position = UDim2.fromOffset(12, 0),
+						Position = UDim2.fromOffset(36, 0),
 					}):Play()
 				end)
 				refreshTabStyles(tabBtn, true)
@@ -1951,9 +2346,18 @@ local function MorganCreateFallbackFuncs(libRef)
 
 		local tObj = {}
 		function tObj:SetValue(v)
-			state = (v == true)
+			local nextVal = (v == true)
+			state = nextVal
 			applyVisual(false)
 			if type(cb) == "function" then task.spawn(cb, state) end
+		end
+		if libRef and type(libRef.RegisterControl) == "function" then
+			libRef:RegisterControl("Toggle", tostring(title), function() return state end, function(v)
+				local target = (v == true)
+				if state ~= target then
+					tObj:SetValue(target)
+				end
+			end)
 		end
 		if libRef and type(libRef._RegisterSpotlightItem) == "function" then
 			libRef._RegisterSpotlightItem({
@@ -2227,6 +2631,17 @@ local function MorganCreateFallbackFuncs(libRef)
 			if isOpen then rebuildOptions() end
 		end
 
+		if libRef and type(libRef.RegisterControl) == "function" then
+			libRef:RegisterControl("Dropdown", tostring(title), function()
+				return multi and getSelectedArray() or current
+			end, function(val)
+				obj:SetValue(val)
+				if type(cb) == "function" then
+					task.spawn(cb, multi and getSelectedArray() or current)
+				end
+			end)
+		end
+
 		return obj
 	end
 
@@ -2291,6 +2706,15 @@ local function MorganCreateFallbackFuncs(libRef)
 			pcall(function() bStroke.Color = Color3.fromRGB(122, 84, 186) bStroke.Transparency = 0.48 end)
 			if type(cb) == "function" then task.spawn(cb, box.Text) end
 		end)
+		if libRef and type(libRef.RegisterControl) == "function" then
+			libRef:RegisterControl("Textbox", tostring(title), function() return box.Text end, function(val)
+				local s = tostring(val or "")
+				if box.Text ~= s then
+					box.Text = s
+					if type(cb) == "function" then task.spawn(cb, s) end
+				end
+			end)
+		end
 		return box
 	end
 
@@ -2479,6 +2903,14 @@ local function MorganCreateFallbackFuncs(libRef)
 		function sliderObj:SetValue(v)
 			applyVal(v, true)
 		end
+		if libRef and type(libRef.RegisterControl) == "function" then
+			libRef:RegisterControl("Slider", tostring(title), function() return currentVal end, function(val)
+				local n = tonumber(val)
+				if n and math.floor(n + 0.5) ~= currentVal then
+					applyVal(n, true)
+				end
+			end)
+		end
 		return sliderObj
 	end
 
@@ -2533,32 +2965,32 @@ local function MorganBootUI(M)
 			{ "Farm", "Auto Farm", "10723407389" },
 			{ "Bosses", "Bosses", "10734949856" },
 			{ "Quests", "Quests & Items", "10734923549" },
-			{ "Chest", "Chest Farm", "10734942198" },
-			{ "Events", "Event & Pumpkin", "10734923549" },
+			{ "Chest", "Chest Farm", "10734952273" },
+			{ "Events", "Event & Pumpkin", "10734920149" },
 			{ "Fishing", "Fishing", "16175025368" },
 			{ "Fruit", "Fruit & Perms", "10734952273" },
 			{ "Sea", "Sea Events", "16175025368" },
-			{ "Raids", "Raids & Trial", "10723407389" },
+			{ "Raids", "Raids & Trial", "10723346959" },
 			{ "Race", "Race V2-V4", "10734949856" },
-			{ "Stats", "Stats", "10734950309" },
+			{ "Stats", "Stats", "10734966248" },
 			{ "Teleport", "Teleport", "10734910680" },
 			{ "Shop", "Shop & Gacha", "10734952273" },
 			{ "PvP", "PvP Aimbot", "10723407389" },
-			{ "Combo", "Combo & Macro", "10723407389" },
-			{ "AntiKill", "Anti-Kill", "10734949856" },
+			{ "Combo", "Combo & Macro", "10723346959" },
+			{ "AntiKill", "Anti-Kill", "10734942198" },
 			{ "ESP", "ESP & Tracker", "11447063791" },
-			{ "Trade", "Trade & Guard", "10734952273" },
-			{ "Music", "Music & Vibe", "10734952273" },
+			{ "Trade", "Trade & Guard", "10734922324" },
+			{ "Music", "Music & Vibe", "10734936404" },
 			{ "Settings", "Sky & Settings", "10734950309" },
-			{ "BountyRadar", "Bounty & Ken HUD", "10723407389" },
+			{ "BountyRadar", "Bounty & Ken HUD", "10734941499" },
 			{ "MirageV4", "Mirage & V4 Trial", "10734949856" },
-			{ "DiscordSync", "Discord Webhook", "10734910680" },
+			{ "DiscordSync", "Discord Webhook", "10734886202" },
 			{ "Presets", "Mod Profiles", "10734950309" },
-			{ "Dungeons", "Dungeons", "10723407389" },
-			{ "SecretQuests", "Secret Quests", "10734923549" },
+			{ "Dungeons", "Dungeons", "10734941499" },
+			{ "SecretQuests", "Secret Quests", "10734898355" },
 			{ "SeaMastery", "Boat & Anchor", "16175025368" },
-			{ "MasteryFarm", "Mastery & Bones", "10723407389" },
-			{ "ServerTools", "Server & Hop", "10734910680" },
+			{ "MasteryFarm", "Mastery & Bones", "10734920149" },
+			{ "ServerTools", "Server & Hop", "10734943902" },
 		}
 		for _, spec in ipairs(tabSpecs) do
 			local created = v10:CreateTab({ Name = spec[2], Icon = "rbxassetid://" .. spec[3] })
@@ -4618,7 +5050,7 @@ local function MorganInitCore1(M)
 		elseif type(_G.MORGAN_RAW_SOURCE) == "string" and #_G.MORGAN_RAW_SOURCE > 1000 then
 			payload = "repeat task.wait() until game:IsLoaded()\n" .. _G.MORGAN_RAW_SOURCE
 		elseif isfile and readfile then
-			for _, fname in ipairs({ "MorganHub.lua", "MorganHub_AutoExec.lua", "MorganHub/MorganHub.lua" }) do
+			for _, fname in ipairs({ "main.lua", "MorganHub.lua", "MorganHub_AutoExec.lua", "MorganHub/MorganHub.lua" }) do
 				local okF, content = pcall(function()
 					return isfile(fname) and readfile(fname) or nil
 				end)
@@ -4627,6 +5059,10 @@ local function MorganInitCore1(M)
 					break
 				end
 			end
+		end
+		if not payload then
+			local defaultRaw = "https://raw.githubusercontent.com/EVOBURAK/morgan-hub/main/main.lua"
+			payload = ('repeat task.wait() until game:IsLoaded()\ngetgenv().MORGAN_LAST_SCRIPT_URL = %q\nlocal src = game:HttpGet(%q)\nloadstring(src)()'):format(defaultRaw, defaultRaw)
 		end
 		if payload then
 			local okQ = pcall(function()
@@ -5213,8 +5649,10 @@ local function MorganInitCore2(M)
 	end
 
 	tbl18.EquipSelectedTool = function()
-		if tbl14["Auto Switch Fruit M1"] then
-			local fruitTool = tbl18:FindToolByTip("Blox Fruit")
+		local char = localPlayer and localPlayer.Character
+		local equipped = char and char:FindFirstChildWhichIsA("Tool")
+		if tbl14["Auto Switch Fruit M1"] or (tbl14["Fruit M1 Attack"] ~= false and equipped and isBloxFruitTool(equipped) and tbl18:CanUseFruitM1(equipped, char)) then
+			local fruitTool = equipped and isBloxFruitTool(equipped) and equipped or tbl18:FindToolByTip("Blox Fruit")
 			if not fruitTool and localPlayer:FindFirstChild("Backpack") then
 				for _, t in ipairs(localPlayer.Backpack:GetChildren()) do
 					if isBloxFruitTool(t) then
@@ -5223,15 +5661,15 @@ local function MorganInitCore2(M)
 					end
 				end
 			end
-			if not fruitTool and localPlayer.Character then
-				for _, t in ipairs(localPlayer.Character:GetChildren()) do
+			if not fruitTool and char then
+				for _, t in ipairs(char:GetChildren()) do
 					if isBloxFruitTool(t) then
 						fruitTool = t
 						break
 					end
 				end
 			end
-			if tbl18:CanUseFruitM1(fruitTool, localPlayer.Character) then
+			if fruitTool and tbl18:CanUseFruitM1(fruitTool, char) then
 				tbl18:EquipToolByTip("Blox Fruit")
 				return
 			end
@@ -5454,7 +5892,7 @@ local function MorganInitCore2(M)
 			local ok3, result3 = pcall(function()
 				local now2 = tick()
 				local last = tbl23.__m1State.last or 0
-				if now2 - last < 0.085 then
+				if now2 - last < 0.065 then
 					return
 				end
 
@@ -5463,8 +5901,17 @@ local function MorganInitCore2(M)
 					return
 				end
 
+				local equippedFruit = arg2
+				if not equippedFruit then
+					local held = character:FindFirstChildWhichIsA("Tool")
+					if held and isBloxFruitTool(held) then
+						equippedFruit = held
+					end
+				end
+
 				-- Enforce M1 Fruit whitelist (Light, Ice, Portal, Creation, Kitsune, Dragon, Yeti, Tiger, etc.; excludes Eagle)
-				if not tbl18:CanUseFruitM1(arg2, character) then
+				local canUse, fruitTag = tbl18:CanUseFruitM1(equippedFruit, character)
+				if not canUse then
 					return
 				end
 
@@ -5482,12 +5929,30 @@ local function MorganInitCore2(M)
 				end
 				local position = primaryPart.Position
 
-				local remote = (arg2 and arg2:FindFirstChild("LeftClickRemote", true))
+				local remote = (equippedFruit and equippedFruit:FindFirstChild("LeftClickRemote", true))
 					or character:FindFirstChild("LeftClickRemote", true)
 
-				-- Find closest living enemy (or nearby player if no enemy) within 85 studs
+				-- Lazily verify attack remotes for M1 hit registration
+				if tbl6 and tbl6.Net then
+					tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
+					tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
+				end
+
+				-- Find closest living enemy, SeaBeast, or nearby player within 125 studs
 				local bestTargetPart = nil
-				local bestDistSq = 7225
+				local bestTargetModel = nil
+				local bestDistSq = 15625
+
+				local function isTargetAlive(model)
+					if not model or model == character or not model.Parent then return false end
+					if model:FindFirstChildOfClass("ForceField") then return false end
+					if tbl18 and tbl18:IsEntityAlive(model) then return true end
+					local hum = model:FindFirstChildOfClass("Humanoid")
+					if hum and hum.Health > 0 then return true end
+					local hpVal = model:FindFirstChild("Health")
+					if hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) > 0 then return true end
+					return false
+				end
 
 				local function scanFolder(folder)
 					if not folder then
@@ -5496,9 +5961,9 @@ local function MorganInitCore2(M)
 					local children = folder:GetChildren()
 					for i = 1, #children do
 						local v19 = children[i]
-						if v19 and v19 ~= character and v19.Parent then
-							local tp = v19:FindFirstChild("HumanoidRootPart") or v19.PrimaryPart or v19:FindFirstChild("Head")
-							if tp and tbl18 and tbl18:IsEntityAlive(v19) then
+						if isTargetAlive(v19) then
+							local tp = v19:FindFirstChild("HumanoidRootPart") or v19.PrimaryPart or v19:FindFirstChild("Head") or v19:FindFirstChildWhichIsA("BasePart")
+							if tp then
 								local dx = tp.Position.X - position.X
 								local dy = tp.Position.Y - position.Y
 								local dz = tp.Position.Z - position.Z
@@ -5506,6 +5971,7 @@ local function MorganInitCore2(M)
 								if dSq < bestDistSq then
 									bestDistSq = dSq
 									bestTargetPart = tp
+									bestTargetModel = v19
 								end
 							end
 						end
@@ -5513,6 +5979,7 @@ local function MorganInitCore2(M)
 				end
 
 				scanFolder(tbl6.Enemies)
+				scanFolder(tbl5.Workspace and tbl5.Workspace:FindFirstChild("SeaBeasts"))
 				if not bestTargetPart then
 					scanFolder(tbl6.Characters)
 				end
@@ -5524,22 +5991,23 @@ local function MorganInitCore2(M)
 				tbl23.__m1State.last = now2
 				tbl23.__m1State.delay = delay_2
 
-				-- Aim Mouse at target so directional Fruit M1s (Light, Ice, Portal, Creation, Kitsune, Dragon, Yeti, etc.) lock onto target
+				-- Aim ReplicatedStorage.Mouse + Player Mouse so directional Fruit M1s lock squarely onto target
+				local aimPos = bestTargetPart.Position
 				pcall(function()
-					local mouseMod = tbl5.ReplicatedStorage:FindFirstChild("Mouse")
+					local mouseMod = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Mouse")
 					local Mouse = mouseMod and require(mouseMod)
 					if Mouse then
-						Mouse.Hit = CFrame.new(bestTargetPart.Position)
+						Mouse.Hit = CFrame.new(aimPos)
 						Mouse.Target = bestTargetPart
 					end
 				end)
 
-				local dir = (bestTargetPart.Position - position)
+				local dir = (aimPos - position)
 				local unitDir = (dir.Magnitude > 0.001) and dir.Unit or primaryPart.CFrame.LookVector
 
 				if remote then
 					if remote:IsA("RemoteEvent") then
-						remote:FireServer(unitDir, delay_2)
+						pcall(function() remote:FireServer(unitDir, delay_2) end)
 					elseif remote:IsA("RemoteFunction") then
 						task.spawn(function()
 							pcall(function()
@@ -5549,20 +6017,46 @@ local function MorganInitCore2(M)
 					end
 				end
 
-				-- Trigger Tool activation + virtual left click for spear/trident/M1 fruits (Light, Ice, Portal, Creation, Blade, Buddha, etc.)
-				if arg2 and arg2:IsA("Tool") and arg2.Parent == character then
+				-- Trigger Tool activation + accurate screen-projected click for spear/trident/projectile M1 fruits
+				if equippedFruit and equippedFruit:IsA("Tool") and equippedFruit.Parent == character then
 					pcall(function()
-						arg2:Activate()
-					end)
-					pcall(function()
-						local vu = game:GetService("VirtualUser")
-						local cam = workspace.CurrentCamera
-						if vu and cam then
-							vu:Button1Down(Vector2.new(0, 0), cam.CFrame)
-							vu:Button1Up(Vector2.new(0, 0), cam.CFrame)
-						end
+						equippedFruit:Activate()
 					end)
 				end
+
+				-- Register direct server melee/fruit M1 hit when within strike radius (Buddha, Blade, Dragon, Kitsune, Yeti, Light, Ice, Gas, Dough)
+				if bestTargetModel and bestDistSq <= 11025 and tbl7.RegisterAttack and tbl7.RegisterHit then
+					pcall(function()
+						tbl7.RegisterAttack:FireServer(0)
+						local hitHead = bestTargetModel:FindFirstChild("Head") or bestTargetPart
+						local hitList = { { bestTargetModel, hitHead } }
+						tbl7.RegisterHit:FireServer(hitHead, hitList, nil, str2)
+					end)
+				end
+
+				pcall(function()
+					local cam = workspace.CurrentCamera
+					local sx, sy = 0, 0
+					if cam then
+						local vp = cam.ViewportSize
+						local sp, onScreen = cam:WorldToViewportPoint(aimPos)
+						if onScreen then
+							sx, sy = math.floor(sp.X), math.floor(sp.Y)
+						else
+							sx, sy = math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
+						end
+					end
+					if tbl5.VirtualInputManager and not string.find(tostring(fruitTag), "eagle", 1, true) then
+						tbl5.VirtualInputManager:SendMouseButtonEvent(sx, sy, 0, true, game, 1)
+						tbl5.VirtualInputManager:SendMouseButtonEvent(sx, sy, 0, false, game, 1)
+					elseif cam then
+						local vu = game:GetService("VirtualUser")
+						if vu then
+							vu:Button1Down(Vector2.new(sx, sy), cam.CFrame)
+							vu:Button1Up(Vector2.new(sx, sy), cam.CFrame)
+						end
+					end
+				end)
 			end)
 
 			if not ok3 then
@@ -5573,14 +6067,19 @@ local function MorganInitCore2(M)
 
 	local thread = coroutine.create(function()
 		pcall(function()
-			if not tbl7.RegisterHit then
-				return
+			while not tbl7.RegisterHit do
+				task.wait(0.25)
+				if tbl6 and tbl6.Net then
+					tbl7.RegisterHit = tbl6.Net:FindFirstChild("RE/RegisterHit")
+				end
 			end
 			tbl7.RegisterHit:FireServer(str2)
 
 			while true do
 				local v19, v20 = coroutine.yield()
-				tbl7.RegisterHit:FireServer(v19, v20, nil, str2)
+				if v19 and tbl7.RegisterHit then
+					tbl7.RegisterHit:FireServer(v19, v20, nil, str2)
+				end
 			end
 		end)
 	end)
@@ -5594,15 +6093,17 @@ local function MorganInitCore2(M)
 		if not humanoidRootPart then
 			return tbl24
 		end
-		local maxDist = arg2 or 80
+		local maxDist = arg2 or 95
 
-		for _, v19 in ipairs({ workspace.Enemies, workspace.Characters }) do
+		for _, v19 in ipairs({ workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("Characters"), workspace:FindFirstChild("SeaBeasts") }) do
 			if v19 then
 				for _, child in ipairs(v19:GetChildren()) do
 					local humanoid = child:FindFirstChildOfClass("Humanoid")
-					local humanoidRootPart2 = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
+					local sbHp = child:FindFirstChild("Health")
+					local alive = (humanoid and humanoid.Health > 0) or (sbHp and tonumber(sbHp.Value) and tonumber(sbHp.Value) > 0)
+					local humanoidRootPart2 = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
 
-					if child ~= character and humanoid and humanoidRootPart2 and humanoid.Health > 0 and (humanoidRootPart2.Position - humanoidRootPart.Position).Magnitude <= maxDist then
+					if child ~= character and alive and humanoidRootPart2 and (humanoidRootPart2.Position - humanoidRootPart.Position).Magnitude <= maxDist then
 						local insert = table.insert
 						local tbl25 = {}
 						local head = child:FindFirstChild("Head") or humanoidRootPart2
@@ -5631,17 +6132,37 @@ local function MorganInitCore2(M)
 		if not validTool and not allowFruitOrTransformed then
 			return
 		end
-		local hits = arg:GetHits(80)
+		if tbl6 and tbl6.Net then
+			tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
+			tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
+		end
+		if not (tbl7.RegisterAttack and tbl7.RegisterHit) then
+			return
+		end
+		local hits = arg:GetHits(allowFruitOrTransformed and 95 or 80)
 
 		if #hits > 0 then
 			tbl7.RegisterAttack:FireServer(0)
-			local v19 = table.remove(hits, 1)[2]
-			local v20 = fn11() or thread
+			local firstEntry = hits[1]
+			local v19 = firstEntry and firstEntry[2]
+			local otherHits = {}
+			for i = 2, #hits do
+				otherHits[#otherHits + 1] = hits[i]
+			end
+			local v20 = fn11()
+			if not v20 and thread and coroutine.status(thread) == "suspended" then
+				v20 = thread
+			end
 
 			if v20 then
-				coroutine.resume(v20, v19, hits)
-			else
-				tbl7.RegisterHit:FireServer(v19, hits, nil, str2)
+				local okRes = pcall(function()
+					coroutine.resume(v20, v19, otherHits)
+				end)
+				if not okRes and v19 then
+					tbl7.RegisterHit:FireServer(v19, otherHits, nil, str2)
+				end
+			elseif v19 then
+				tbl7.RegisterHit:FireServer(v19, otherHits, nil, str2)
 			end
 		end
 	end
@@ -5770,7 +6291,16 @@ local function MorganInitCore2(M)
 			end
 			local tool = character:FindFirstChildWhichIsA("Tool")
 			local isTransformed = character:GetAttribute("Transformed") == true
+				or character:GetAttribute("Transformation") ~= nil
+				or character:GetAttribute("BeastMode") == true
 				or character:FindFirstChild("Transformed") ~= nil
+				or character:FindFirstChild("Transformation") ~= nil
+				or character:FindFirstChild("DragonTransformed") ~= nil
+				or character:FindFirstChild("KitsuneTransformed") ~= nil
+				or character:FindFirstChild("YetiTransformed") ~= nil
+				or character:FindFirstChild("BuddhaTransformed") ~= nil
+				or character:FindFirstChild("GasTransformed") ~= nil
+				or character:FindFirstChild("TigerTransformed") ~= nil
 				or character:FindFirstChild("LeftClickRemote", true) ~= nil
 				or tbl14["Weapon Tool"] == "Blox Fruit"
 			local canFruitM1 = tbl18:CanUseFruitM1(tool, character)
@@ -5780,7 +6310,7 @@ local function MorganInitCore2(M)
 					tbl23:ExecuteFruitM1(tool)
 					tbl23:ExecuteAttack(true)
 				end
-			elseif not tool and isTransformed then
+			elseif (not tool and isTransformed) or (not tool and canFruitM1 and tbl14["Fruit M1 Attack"] ~= false) then
 				if tbl14["Fruit M1 Attack"] ~= false and canFruitM1 then
 					tbl23:ExecuteFruitM1(nil)
 					tbl23:ExecuteAttack(true)
@@ -10090,75 +10620,203 @@ local function MorganMod_QuestsDraco(M)
 			return nil
 		end
 
-		local function fireRemoteProgresSafe(name, ...)
-			tbl18:FireRemote(name, ...)
+		local function touchPartSafe(hrp, part)
+			if not (hrp and part and part:IsA("BasePart")) then return end
+			if type(firetouchinterest) == "function" then
+				pcall(function()
+					firetouchinterest(hrp, part, 0)
+					task.wait()
+					firetouchinterest(hrp, part, 1)
+				end)
+			end
+			for _, desc in ipairs(part:GetDescendants()) do
+				if desc:IsA("ClickDetector") and type(fireclickdetector) == "function" then
+					pcall(function() fireclickdetector(desc) end)
+				elseif desc:IsA("ProximityPrompt") and type(fireproximityprompt) == "function" then
+					pcall(function() fireproximityprompt(desc) end)
+				end
+			end
 		end
 
+		local function getSaberProgressSummary()
+			local litCount, totalPlates = 0, 5
+			pcall(function()
+				local map = tbl5.Workspace:FindFirstChild("Map")
+				local jungle = map and map:FindFirstChild("Jungle")
+				local questPlates = jungle and jungle:FindFirstChild("QuestPlates")
+				if questPlates then
+					local found = 0
+					for _, plate in ipairs(questPlates:GetChildren()) do
+						local btn = plate:FindFirstChild("Button") or plate:FindFirstChildWhichIsA("BasePart")
+						if btn and btn:IsA("BasePart") then
+							found = found + 1
+							if btn.Color == Color3.fromRGB(0, 255, 0) then
+								litCount = litCount + 1
+							end
+						end
+					end
+					if found > 0 then totalPlates = found end
+				end
+			end)
+			local hasTorch = tbl18:HasTool("Torch")
+			local hasCup = tbl18:HasTool("Cup")
+			local hasRelic = tbl18:HasTool("Relic")
+			local hasSaber = tbl18:HasTool("Saber")
+			local saberExpertAlive = tbl18:FindEnemy({ "Saber Expert" }, 20000) ~= nil
+			return {
+				lit = litCount,
+				totalPlates = totalPlates,
+				hasTorch = hasTorch,
+				hasCup = hasCup,
+				hasRelic = hasRelic,
+				hasSaber = hasSaber,
+				saberExpertAlive = saberExpertAlive,
+			}
+		end
+
+		tbl18.GetSaberProgressSummary = getSaberProgressSummary
+
 		local function stepSaberJunglePuzzleOnce()
-			if not tbl8[1] then return false end
+			if not tbl8[1] then return false, "Move to First Sea" end
 			local char = localPlayer.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
-			if not hrp then return false end
+			if not hrp then return false, "Waiting for character" end
 
 			local map = tbl5.Workspace:FindFirstChild("Map")
 			local jungle = map and map:FindFirstChild("Jungle")
 			local questPlates = jungle and jungle:FindFirstChild("QuestPlates")
-			local touchedPlate = false
+
+			-- Stage 1: Jungle 5 Pressure Plates
 			if questPlates then
 				for _, plate in ipairs(questPlates:GetChildren()) do
 					local button = plate:FindFirstChild("Button") or plate:FindFirstChildWhichIsA("BasePart")
 					if button and button:IsA("BasePart") and button.Color ~= Color3.fromRGB(0, 255, 0) then
-						tbl18:ExecuteTween(button.CFrame * CFrame.new(0, 2, 0))
-						if type(firetouchinterest) == "function" then
-							pcall(function()
-								firetouchinterest(hrp, button, 0)
-								task.wait()
-								firetouchinterest(hrp, button, 1)
-							end)
-						end
-						touchedPlate = true
-						return true
+						tbl18:ExecuteTween(button.CFrame * CFrame.new(0, 2.5, 0))
+						touchPartSafe(hrp, button)
+						task.wait(0.25)
+						return true, "Pressing Jungle Plate (" .. tostring(plate.Name) .. ")"
 					end
 				end
 			end
 
-			if not touchedPlate and tbl18:HasTool("Torch") then
-				fireRemoteProgresSafe("Progres", "Torch")
-				local desertDoorCF = CFrame.new(1114, 5, 4365)
-				tbl18:ExecuteTween(desertDoorCF)
-				return true
-			elseif tbl18:HasTool("Cup") then
+			-- Stage 7b: Fight Saber Expert if spawned & player already unlocked/holds Relic or boss is up
+			local saberBoss = tbl18:FindEnemy({ "Saber Expert" }, 12000)
+			if saberBoss and (tbl18:HasTool("Relic") or not tbl18:HasTool("Saber")) then
+				if tbl18:HasTool("Relic") then
+					local lockCF = CFrame.new(-1406, 30, 5)
+					tbl18:EquipToolByName("Relic")
+					if tbl18:GetDistance(lockCF.Position) > 12 then
+						tbl18:ExecuteTween(lockCF)
+						return true, "Opening Saber Relic Door"
+					end
+				end
+				tbl18:EngageEnemy({ "Saber Expert" })
+				return true, "Fighting Saber Expert"
+			end
+
+			-- Stage 7a: Insert Relic into Jungle Saber Temple lock
+			if tbl18:HasTool("Relic") then
+				tbl18:EquipToolByName("Relic")
+				local relicDoorCF = CFrame.new(-1406, 30, 5)
+				tbl18:ExecuteTween(relicDoorCF)
+				local lockPart = jungle and (jungle:FindFirstChild("Final") or jungle:FindFirstChild("RelicPart"))
+				if lockPart then
+					for _, p in ipairs(lockPart:GetDescendants()) do
+						if p:IsA("BasePart") then touchPartSafe(hrp, p) end
+					end
+				end
+				return true, "Unlocking Relic Door for Saber Expert"
+			end
+
+			-- Stage 4-5: Cup -> Frozen Cave Drip -> Sick Man
+			if tbl18:HasTool("Cup") then
+				tbl18:EquipToolByName("Cup")
 				local sickDropCF = CFrame.new(1395, 37, -1324)
 				local sickManCF = CFrame.new(1456, 88, -1392)
-				if tbl18:GetDistance(sickDropCF.Position) > 40 and tbl18:GetDistance(sickManCF.Position) > 40 then
+				local cupTool = (char and char:FindFirstChild("Cup")) or (localPlayer.Backpack and localPlayer.Backpack:FindFirstChild("Cup"))
+				local cupTip = cupTool and string.lower(tostring(cupTool.ToolTip or "") .. " " .. tostring(cupTool.Name)) or ""
+				local isFilled = string.find(cupTip, "water", 1, true) or string.find(cupTip, "full", 1, true) or (cupTool and cupTool:GetAttribute("Filled") == true)
+				if not isFilled then
 					tbl18:ExecuteTween(sickDropCF)
-				else
+					local icePart = map and map:FindFirstChild("Ice")
+					if icePart then
+						for _, d in ipairs(icePart:GetDescendants()) do
+							if d:IsA("BasePart") and (string.find(string.lower(d.Name), "drop", 1, true) or string.find(string.lower(d.Name), "water", 1, true)) then
+								touchPartSafe(hrp, d)
+							end
+						end
+					end
+					if cupTool and cupTool.Parent == char then pcall(function() cupTool:Activate() end) end
+					task.wait(0.8)
 					fireRemoteProgresSafe("Progres", "Cup")
-					tbl18:ExecuteTween(sickManCF)
-					fireRemoteProgresSafe("SickMan")
 				end
-				return true
-			elseif tbl18:HasTool("Relic") then
-				tbl18:ExecuteTween(CFrame.new(-1406, 30, 5))
-				return true
+				tbl18:ExecuteTween(sickManCF)
+				fireRemoteProgresSafe("SickMan")
+				fireRemoteProgresSafe("Progres", "SickMan")
+				-- Next step: Pirate Village Rich Man
+				task.wait(0.3)
+				tbl18:ExecuteTween(CFrame.new(-906, 13, 4088))
+				fireRemoteProgresSafe("RichMan")
+				return true, "Filling Cup / Helping Sick Man / Rich Man"
 			end
 
-			local mobLeader = tbl18:FindEnemy({ "Mob Leader" }, 8000)
+			-- Stage 3: Torch -> Desert House Burn -> Cup
+			if tbl18:HasTool("Torch") then
+				tbl18:EquipToolByName("Torch")
+				local desertDoorCF = CFrame.new(1114, 5, 4365)
+				tbl18:ExecuteTween(desertDoorCF)
+				local desert = map and map:FindFirstChild("Desert")
+				local burnModel = desert and desert:FindFirstChild("Burn")
+				if burnModel then
+					for _, p in ipairs(burnModel:GetDescendants()) do
+						if p:IsA("BasePart") then touchPartSafe(hrp, p) end
+					end
+				end
+				local torchTool = char and char:FindFirstChild("Torch")
+				if torchTool then pcall(function() torchTool:Activate() end) end
+				fireRemoteProgresSafe("Progres", "Torch")
+				local cupObj = desert and desert:FindFirstChild("Cup")
+				if cupObj and cupObj:IsA("BasePart") then
+					tbl18:ExecuteTween(cupObj.CFrame * CFrame.new(0, 2, 0))
+					touchPartSafe(hrp, cupObj)
+				end
+				return true, "Burning Desert House & Collecting Cup"
+			end
+
+			-- Stage 6: Mob Leader -> Rich Man -> Relic
+			local mobLeader = tbl18:FindEnemy({ "Mob Leader" }, 10000)
 			if mobLeader then
 				tbl18:EngageEnemy({ "Mob Leader" })
-				return true
+				task.wait(0.35)
+				tbl18:ExecuteTween(CFrame.new(-906, 13, 4088))
+				fireRemoteProgresSafe("RichMan")
+				return true, "Defeating Mob Leader & Claiming Relic"
 			end
 
-			local saberBoss = tbl18:FindEnemy({ "Saber Expert" }, 8000)
-			if saberBoss then
-				tbl18:EngageEnemy({ "Saber Expert" })
-				return true
+			-- Stage 2: Check Jungle Cave Torch if not holding anything yet
+			local caveTorch = jungle and jungle:FindFirstChild("Torch")
+			if caveTorch then
+				local tPos = getObjPos(caveTorch)
+				if tPos then
+					tbl18:ExecuteTween(CFrame.new(tPos + Vector3.new(0, 2, 0)))
+					if caveTorch:IsA("BasePart") then
+						touchPartSafe(hrp, caveTorch)
+					else
+						for _, p in ipairs(caveTorch:GetDescendants()) do
+							if p:IsA("BasePart") then touchPartSafe(hrp, p) end
+						end
+					end
+					fireRemoteProgresSafe("Progres", "Torch")
+					return true, "Collecting Jungle Cave Torch"
+				end
 			end
-			return false
+
+			return false, "Checking Rich Man / Cave"
 		end
 
 		tbl18.RunSaberPuzzleStep = function()
-			return stepSaberJunglePuzzleOnce()
+			local okStep, msgStep = stepSaberJunglePuzzleOnce()
+			return okStep, msgStep
 		end
 
 		local function findSecretNPCOrTrigger()
@@ -10284,12 +10942,17 @@ local function MorganMod_QuestsDraco(M)
 			return starsText, bossesAlive, secretPrompts
 		end
 
-		result2:Toggle(SecretSea1Sec, "Auto 1st Sea Secret Quest Finisher", "Automate Saber Puzzle, 1st Sea Secret bosses, puzzle prompts & 16-island star sweep", "Save", function(arg)
+		local sea1LivePara = SecretSea1Sec:AddParagraph({
+			Title = "1st Sea Secret Quests & Saber Live Tracker",
+			Content = "Press 'Scan Sea 1 Secrets & Saber Progress' or turn on Auto Finisher to solve real 1st Sea puzzles.",
+		})
+
+		result2:Toggle(SecretSea1Sec, "Auto 1st Sea Secret Quest Finisher", "Automate Saber Puzzle, 1st Sea Secret bosses (Thunder God, Greybeard, The Saw), & prompts", "Save", function(arg)
 			tbl16:SetSave("Auto 1st Sea Secret Finisher", arg)
 			tbl18:StopTween(arg)
 		end)
 
-		result2:Toggle(SecretSea1Sec, "Auto Solve Jungle Saber Puzzle (5 Plates -> Relic -> Boss)", "Automatically press Jungle buttons, burn Desert door, water Sick Man & defeat Mob Leader / Saber Expert", true, function(arg)
+		result2:Toggle(SecretSea1Sec, "Auto Solve Jungle Saber Puzzle (5 Plates -> Relic -> Boss)", "Real 7-stage solver: 5 Jungle Plates -> Cave Torch -> Desert Burn -> Cup -> Frozen Water -> Sick/Rich Man -> Mob Leader -> Saber Expert", true, function(arg)
 			tbl16:SetSave("Auto Saber Puzzle Sea1", arg)
 		end)
 
@@ -10305,21 +10968,63 @@ local function MorganMod_QuestsDraco(M)
 			tbl16:SetSave("Patrol Sea 1 Islands", arg)
 		end)
 
-		result2:Button(SecretSea1Sec, "Run Jungle 5-Plate Saber Puzzle Sweep Now", "Visit all 5 Jungle pressure plates & claim Cave Torch automatically", function()
+		result2:Button(SecretSea1Sec, "Run Full Jungle 5-Plate -> Torch -> Desert Burn Step", "Step through all 5 Jungle pressure plates, touch Cave Torch & burn Desert door", function()
 			if not tbl8[1] then
 				v9:SetNotification({ "Morgan Hub • First Sea Required", "Move to First Sea", "Teleport to First Sea first to run the Jungle Saber Puzzle!", 4, 0.5 })
 				return
 			end
 			tbl4.__spawn(function()
 				local hrp = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
-				for _, cf in ipairs(SABER_JUNGLE_PLATES) do
-					tbl18:ExecuteTween(cf)
-					task.wait(1.1)
+				local map = tbl5.Workspace:FindFirstChild("Map")
+				local jungle = map and map:FindFirstChild("Jungle")
+				local qPlates = jungle and jungle:FindFirstChild("QuestPlates")
+				if qPlates then
+					for _, plate in ipairs(qPlates:GetChildren()) do
+						local btn = plate:FindFirstChild("Button") or plate:FindFirstChildWhichIsA("BasePart")
+						if btn and btn:IsA("BasePart") and btn.Color ~= Color3.fromRGB(0, 255, 0) then
+							tbl18:ExecuteTween(btn.CFrame * CFrame.new(0, 2.5, 0))
+							touchPartSafe(hrp, btn)
+							task.wait(0.55)
+						end
+					end
+				else
+					for _, cf in ipairs(SABER_JUNGLE_PLATES) do
+						tbl18:ExecuteTween(cf)
+						task.wait(0.85)
+					end
 				end
-				if hrp then
-					tbl18:ExecuteTween(CFrame.new(-1610, 12, 163))
-				end
-				v9:SetNotification({ "Morgan Hub • Saber Puzzle", "5 Plates Visited", "Visited Jungle plates & Torch cave! Enable Auto Finisher to complete full Saber chain.", 5, 0.5 })
+				tbl18:ExecuteTween(CFrame.new(-1610, 12, 163))
+				task.wait(0.4)
+				local okS, msgS = stepSaberJunglePuzzleOnce()
+				v9:SetNotification({ "Morgan Hub • Saber Puzzle", okS and "Step Executed" or "Cave Torch Checked", tostring(msgS), 5, 0.5 })
+			end)
+		end)
+
+		result2:Button(SecretSea1Sec, "Unlock Frozen Cave Abilities (Aura / Air Jump / Flash Step)", "Tween to Ability Teacher in Frozen Village & unlock core Haki movement skills", function()
+			if not tbl8[1] then
+				v9:SetNotification({ "Morgan Hub • First Sea", "Requires First Sea", "Use Teleport to First Sea first!", 4, 0.5 })
+				return
+			end
+			tbl4.__spawn(function()
+				tbl18:ExecuteTween(CFrame.new(1386, 87, -1330))
+				tbl18:FireRemote("BuyHaki", "Geppo")
+				task.wait(0.2)
+				tbl18:FireRemote("BuyHaki", "Buso")
+				task.wait(0.2)
+				tbl18:FireRemote("BuyHaki", "Soru")
+				v9:SetNotification({ "Morgan Hub • Sea 1 Abilities", "Purchased Available Skills", "Unlocked Air Jump, Aura (Buso) & Flash Step (if Beli enough)!", 5, 0.5 })
+			end)
+		end)
+
+		result2:Button(SecretSea1Sec, "Unlock Upper Sky Instinct (Observation Haki)", "Tween to Instinct Teacher at Upper Skylands Temple (Requires Lv.300 + Saber)", function()
+			if not tbl8[1] then
+				v9:SetNotification({ "Morgan Hub • First Sea", "Requires First Sea", "Use Teleport to First Sea first!", 4, 0.5 })
+				return
+			end
+			tbl4.__spawn(function()
+				tbl18:ExecuteTween(CFrame.new(-7894, 5547, -380))
+				tbl18:FireRemote("KenTalk", "Buy")
+				v9:SetNotification({ "Morgan Hub • Instinct Teacher", "Request Sent", "Attempted Observation Haki unlock ($750,000 + Saber Expert required).", 5, 0.5 })
 			end)
 		end)
 
@@ -10340,10 +11045,16 @@ local function MorganMod_QuestsDraco(M)
 			end)
 		end)
 
-		result2:Button(SecretSea1Sec, "Scan Sea 1 Secrets & Star Map Progress", "Inspect World Map stars, alive Secret Bosses & active Secret prompts", function()
+		result2:Button(SecretSea1Sec, "Scan Sea 1 Secrets & Star Map Progress", "Inspect Saber plates, inventory tools, World Map stars & spawned Secret Bosses", function()
 			local st, alive, prompts = scanSea1SecretsStatus()
-			local bStr = #alive > 0 and table.concat(alive, ", ") or "None currently spawned"
-			v9:SetNotification({ "Morgan Hub • Sea 1 Secrets", st, "Prompts: " .. tostring(prompts) .. " | Bosses: " .. bStr, 6, 0.5 })
+			local sp = getSaberProgressSummary()
+			local bStr = #alive > 0 and table.concat(alive, ", ") or "None spawned"
+			local toolTag = sp.hasSaber and "Saber Owned" or (sp.hasRelic and "Relic Ready" or (sp.hasCup and "Cup Ready" or (sp.hasTorch and "Torch Ready" or "No Quest Tool")))
+			sea1LivePara:Set({
+				Title = string.format("Plates: %d/%d | %s | Saber Boss: %s", sp.lit, sp.totalPlates, toolTag, sp.saberExpertAlive and "UP" or "No"),
+				Content = string.format("%s\nPrompts: %d | Alive Bosses: %s", st, prompts, bStr),
+			})
+			v9:SetNotification({ "Morgan Hub • Sea 1 Secrets", string.format("Plates %d/%d | %s", sp.lit, sp.totalPlates, toolTag), "Bosses: " .. bStr, 6, 0.5 })
 		end)
 
 		result2:Button(SecretSea1Sec, "Teleport to First Sea (For Secret Quests)", "Fast travel directly back to First Sea for Island Secrets & Stars", function()
@@ -19565,7 +20276,7 @@ local function MorganMod_Modules51to80(M)
 		end)
 		if type(writefile) == "function" then
 			pcall(function()
-				writefile("MorganHub_Session.txt", string.format("Lv=%s | Beli=%s | Frags=%s | Ver=v3.9.0", tostring(lvl), tostring(beli), tostring(frags)))
+				writefile("MorganHub_Session.txt", string.format("Lv=%s | Beli=%s | Frags=%s | Hub=Morgan Hub", tostring(lvl), tostring(beli), tostring(frags)))
 			end)
 		end
 		v9:SetNotification({ "Morgan Hub • Session Saved", "Snapshot Recorded", string.format("Lv %s • $%s Beli • %s Frags", tostring(lvl), tostring(beli), tostring(frags)), 5, 0.5 })
@@ -19704,19 +20415,27 @@ local function MorganMod_Modules51to80(M)
 end
 
 local function MorganMod_GitHubUpdater(M)
-	local v9, result2, T, tbl4, tbl5, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl18
-	local MORGAN_HUB_VERSION = "v4.3.0"
-	local trackedRepo = "itsmetiodev/MorganHub"
+	local v9, result2, T, tbl4, tbl5, tbl14, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl14, M.tbl18
+	local MORGAN_HUB_VERSION = "Morgan Hub"
+	local trackedRepo = "EVOBURAK/morgan-hub"
 	local trackedBranch = "main"
-	local trackedFile = "MorganHub.lua"
+	local trackedFile = "main.lua"
 	local lastSeenSha = ""
 	local autoCheckOn = true
+	local autoRestartOnUpdate = true
+	local isRestartingNow = false
 
 	pcall(function()
 		if type(readfile) == "function" and type(isfile) == "function" then
 			if isfile("MorganHub_GitHubRepo.txt") then
 				local savedR = tostring(readfile("MorganHub_GitHubRepo.txt") or ""):gsub("%s+", "")
-				if savedR ~= "" then trackedRepo = savedR end
+				if savedR ~= "" and savedR ~= "itsmetiodev/MorganHub" then
+					trackedRepo = savedR
+				end
+			end
+			if isfile("MorganHub_GitHubFile.txt") then
+				local savedF = tostring(readfile("MorganHub_GitHubFile.txt") or ""):gsub("%s+", ""):gsub("^/+", "")
+				if savedF ~= "" then trackedFile = savedF end
 			end
 			if isfile("MorganHub_GitHubSha.txt") then
 				lastSeenSha = tostring(readfile("MorganHub_GitHubSha.txt") or ""):gsub("%s+", "")
@@ -19725,16 +20444,150 @@ local function MorganMod_GitHubUpdater(M)
 	end)
 
 	local function parseOwnerRepo(raw)
-		local s = tostring(raw or "")
-		s = s:gsub("^https?://github%.com/", ""):gsub("^https?://www%.github%.com/", ""):gsub("%.git$", ""):gsub("^/+", ""):gsub("/+$", "")
+		local s = tostring(raw or ""):gsub("%s+", "")
+		local isRaw = string.match(s, "^https?://raw%.githubusercontent%.com/") ~= nil
+		s = s:gsub("^https?://github%.com/", ""):gsub("^https?://www%.github%.com/", ""):gsub("^https?://raw%.githubusercontent%.com/", ""):gsub("%.git$", ""):gsub("^/+", ""):gsub("/+$", "")
 		local owner, repo = string.match(s, "^([%w_%-%.]+)/([%w_%-%.]+)")
+		if owner and repo then
+			local blobBranch, blobFile = string.match(s, "^[^/]+/[^/]+/blob/([^/]+)/(.+)$")
+			if blobBranch and blobFile then
+				trackedBranch = blobBranch
+				trackedFile = blobFile:gsub("^/+", "")
+			elseif isRaw then
+				local rawBr, rawFile = string.match(s, "^[^/]+/[^/]+/([^/]+)/(.+)$")
+				if rawBr and rawFile then
+					trackedBranch = rawBr
+					trackedFile = rawFile:gsub("^/+", "")
+				end
+			end
+		end
 		return owner, repo
+	end
+
+	local function sanitizeTbl14ForSnapshot(srcTbl)
+		local out = {}
+		if type(srcTbl) ~= "table" then return out end
+		for k, v in pairs(srcTbl) do
+			if type(k) == "string" then
+				local vt = type(v)
+				if vt == "boolean" or vt == "number" or vt == "string" then
+					out[k] = v
+				elseif vt == "table" then
+					local arr = {}
+					local allPrim = true
+					for ak, av in pairs(v) do
+						if type(ak) == "number" and (type(av) == "string" or type(av) == "number" or type(av) == "boolean") then
+							arr[ak] = av
+						else
+							allPrim = false
+							break
+						end
+					end
+					if allPrim then
+						out[k] = arr
+					end
+				end
+			end
+		end
+		return out
+	end
+
+	local function saveLiveStateAndChangelog(updateId, titleText, subText, notesText)
+		local snapPayload = {
+			pendingRestore = true,
+			version = MORGAN_HUB_VERSION,
+			updateId = tostring(updateId or MORGAN_HUB_VERSION),
+			savedAt = os.time(),
+			tbl14 = sanitizeTbl14ForSnapshot(tbl14),
+			controls = (v9 and type(v9.ExportControlSnapshot) == "function") and v9:ExportControlSnapshot() or {},
+		}
+		local changelogPayload = {
+			id = tostring(updateId or MORGAN_HUB_VERSION),
+			title = tostring(titleText or ("Morgan Hub Updated (" .. tostring(updateId or MORGAN_HUB_VERSION) .. ")")),
+			subtitle = tostring(subText or "All toggles, sliders & settings restored cleanly"),
+			notes = tostring(notesText or "Latest update from EVOBURAK/morgan-hub applied."),
+		}
+
+		_G.MORGAN_LIVE_STATE_SNAPSHOT = snapPayload
+		_G.MORGAN_PENDING_CHANGELOG = changelogPayload
+
+		pcall(function()
+			if type(writefile) == "function" and tbl5.HttpService then
+				writefile("MorganHub_LiveStateSnapshot.json", tbl5.HttpService:JSONEncode(snapPayload))
+				writefile("MorganHub_PendingChangelog.json", tbl5.HttpService:JSONEncode(changelogPayload))
+			end
+		end)
+		return snapPayload, changelogPayload
+	end
+
+	local function restartWithUpdatedScript(owner, repo, branch, filePath, newSha, tagLabel, commitsNotes)
+		if isRestartingNow or _G.MORGAN_UPDATING_NOW then return false end
+		isRestartingNow = true
+		_G.MORGAN_UPDATING_NOW = true
+
+		local rawUrl = string.format("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, branch, filePath)
+		local src = tbl18:HttpGetSafe(rawUrl)
+		if not (src and #src > 200 and type(loadstring) == "function") then
+			isRestartingNow = false
+			_G.MORGAN_UPDATING_NOW = false
+			v9:SetNotification({ "Morgan GitHub Updater", "Auto-Restart Deferred", "Update found, but raw main.lua download/loadstring failed in this environment.", 5, 0.5 })
+			return false
+		end
+
+		local compiledFn, compileErr = loadstring(src)
+		if type(compiledFn) ~= "function" then
+			isRestartingNow = false
+			_G.MORGAN_UPDATING_NOW = false
+			v9:SetNotification({ "Morgan GitHub Updater", "Update Syntax Hold", "Aborted reload safely: " .. tostring(compileErr), 6, 0.5 })
+			return false
+		end
+
+		local shortSha = newSha ~= "" and string.sub(newSha, 1, 7) or "Latest"
+		local clId = (newSha ~= "" and newSha) or (tagLabel ~= "" and tagLabel) or "MorganHub_Update"
+		saveLiveStateAndChangelog(
+			clId,
+			"Morgan Hub Updated • " .. (tagLabel ~= "" and tagLabel or ("[" .. shortSha .. "]")),
+			string.format("%s/%s (%s) • Settings Automatically Restored", owner, repo, shortSha),
+			"What's New in This Update:\n\n" .. tostring(commitsNotes or "Latest commit applied.")
+		)
+
+		if newSha ~= "" then
+			lastSeenSha = newSha
+			_G.MORGAN_EXECUTED_SHA = newSha
+			if type(writefile) == "function" then
+				pcall(function() writefile("MorganHub_GitHubSha.txt", newSha) end)
+			end
+		end
+
+		v9:SetNotification({
+			"Morgan Hub Auto-Updating...",
+			"Saving State & Re-Opening (" .. shortSha .. ")",
+			"Closing current UI, launching new main.lua & restoring all settings!",
+			4,
+			0.5,
+		})
+
+		tbl4.__spawn(function()
+			task.wait(0.35)
+			pcall(function()
+				if v9 and type(v9.UnloadHub) == "function" then
+					v9:UnloadHub()
+				end
+			end)
+			_G.MORGAN_UPDATING_NOW = false
+			isRestartingNow = false
+			local okRun, runErr = pcall(compiledFn)
+			if not okRun then
+				warn("[Morgan GitHub Auto-Restart Error]:", tostring(runErr))
+			end
+		end)
+		return true
 	end
 
 	local GitHubSec = T.Home:AddSection("GitHub Live Updates & Changelog", true)
 	local changelogPara = GitHubSec:AddParagraph({
-		Title = "Morgan Hub " .. MORGAN_HUB_VERSION .. " • GitHub Live Tracker",
-		Content = "Repo: " .. trackedRepo .. " (" .. trackedBranch .. ")\nClick 'Check GitHub Updates Now' to fetch latest commits & releases directly from GitHub.",
+		Title = "Morgan Hub • GitHub Live Tracker",
+		Content = "Repo: " .. trackedRepo .. " (" .. trackedBranch .. " / " .. trackedFile .. ")\nAuto-restart + full state restore & 1-time What's New popup enabled.",
 	})
 
 	local latestCommitsSummary = "No commits fetched yet."
@@ -19745,11 +20598,11 @@ local function MorganMod_GitHubUpdater(M)
 		local owner, repo = parseOwnerRepo(trackedRepo)
 		if not owner or not repo then
 			changelogPara:Set({
-				Title = "Morgan Hub " .. MORGAN_HUB_VERSION .. " • Invalid Repo Format",
-				Content = "Enter GitHub repository as owner/repo (e.g. itsmetiodev/MorganHub).",
+				Title = "Morgan Hub • Invalid Repo Format",
+				Content = "Enter GitHub repository as owner/repo (e.g. EVOBURAK/morgan-hub) or full blob URL.",
 			})
 			if not silent then
-				v9:SetNotification({ "Morgan GitHub Updater", "Invalid Repo", "Use owner/repo format (e.g. itsmetiodev/MorganHub).", 4, 0.5 })
+				v9:SetNotification({ "Morgan GitHub Updater", "Invalid Repo", "Use owner/repo format (e.g. EVOBURAK/morgan-hub).", 4, 0.5 })
 			end
 			return
 		end
@@ -19760,11 +20613,11 @@ local function MorganMod_GitHubUpdater(M)
 		local rawCommits = tbl18:HttpGetSafe(commitsUrl)
 		if not rawCommits then
 			changelogPara:Set({
-				Title = "Morgan Hub " .. MORGAN_HUB_VERSION .. " • Offline / Studio Mode",
-				Content = string.format("Repo: %s/%s (%s)\nCould not reach GitHub API right now (enable HttpGet in Executor, or use the Web Companion GitHub tracker).", owner, repo, trackedBranch),
+				Title = "Morgan Hub • Offline / Studio Mode",
+				Content = string.format("Repo: %s/%s (%s / %s)\nCould not reach GitHub API right now (enable HttpGet in Executor, or use the Web Companion GitHub tracker).", owner, repo, trackedBranch, trackedFile),
 			})
 			if v9 and type(v9._SetUpdateBadge) == "function" then
-				v9._SetUpdateBadge("v4.3 • Ready", false)
+				v9._SetUpdateBadge("Morgan Hub • Ready", false)
 			end
 			if not silent then
 				v9:SetNotification({ "Morgan GitHub Updater", "GitHub Offline / Studio", "Executor HttpGet unavailable in current session.", 4, 0.5 })
@@ -19777,7 +20630,7 @@ local function MorganMod_GitHubUpdater(M)
 		end)
 		if not (okDec and type(decodedCommits) == "table") or type(decodedCommits[1]) ~= "table" then
 			changelogPara:Set({
-				Title = "Morgan Hub " .. MORGAN_HUB_VERSION .. " • Repo Not Found",
+				Title = "Morgan Hub • Repo Not Found",
 				Content = string.format("GitHub returned no commits for %s/%s (%s).", owner, repo, trackedBranch),
 			})
 			return
@@ -19821,7 +20674,7 @@ local function MorganMod_GitHubUpdater(M)
 
 		latestCommitSha = firstSha
 		latestCommitsSummary = table.concat(lines, "\n")
-		local isNew = (lastSeenSha ~= "" and firstSha ~= "" and firstSha ~= lastSeenSha) or (latestReleaseTag ~= "" and latestReleaseTag ~= MORGAN_HUB_VERSION)
+		local isNew = (lastSeenSha ~= "" and firstSha ~= "" and firstSha ~= lastSeenSha and _G.MORGAN_EXECUTED_SHA ~= firstSha)
 
 		if lastSeenSha == "" and firstSha ~= "" then
 			lastSeenSha = firstSha
@@ -19832,19 +20685,24 @@ local function MorganMod_GitHubUpdater(M)
 
 		local headerTitle = isNew
 			and ("NEW GITHUB UPDATE DETECTED! (" .. (latestReleaseTag ~= "" and latestReleaseTag or string.sub(firstSha, 1, 7)) .. ")")
-			or ("Morgan Hub " .. MORGAN_HUB_VERSION .. " • Synced (" .. string.sub(firstSha, 1, 7) .. ")")
+			or ("Morgan Hub • Synced (" .. string.sub(firstSha, 1, 7) .. ")")
 
 		changelogPara:Set({
 			Title = headerTitle,
-			Content = string.format("Repo: %s/%s@%s%s\n%s", owner, repo, trackedBranch, latestReleaseTag ~= "" and ("  |  Release: " .. latestReleaseTag) or "", latestCommitsSummary),
+			Content = string.format("Repo: %s/%s@%s/%s%s\n%s", owner, repo, trackedBranch, trackedFile, latestReleaseTag ~= "" and ("  |  Release: " .. latestReleaseTag) or "", latestCommitsSummary),
 		})
 
 		if v9 and type(v9._SetUpdateBadge) == "function" then
 			if isNew then
 				v9._SetUpdateBadge("UPDATE: " .. string.sub(firstSha, 1, 7), true)
 			else
-				v9._SetUpdateBadge("v3.9 • " .. string.sub(firstSha, 1, 7), false)
+				v9._SetUpdateBadge("GitHub • " .. string.sub(firstSha, 1, 7), false)
 			end
+		end
+
+		if isNew and autoRestartOnUpdate then
+			restartWithUpdatedScript(owner, repo, trackedBranch, trackedFile, firstSha, latestReleaseTag, latestCommitsSummary)
+			return
 		end
 
 		if isNew or not silent then
@@ -19863,10 +20721,11 @@ local function MorganMod_GitHubUpdater(M)
 		checkGitHubUpdates(false)
 	end
 
-	result2:Textbox(GitHubSec, "GitHub Repo (owner/repo)", "e.g. itsmetiodev/MorganHub", trackedRepo, function(arg)
+	result2:Textbox(GitHubSec, "GitHub Repo / Blob URL", "e.g. EVOBURAK/morgan-hub or blob/main/main.lua", trackedRepo, function(arg)
 		local cleaned = tostring(arg or ""):gsub("%s+", "")
 		if cleaned ~= "" then
 			trackedRepo = cleaned
+			parseOwnerRepo(cleaned)
 			if type(writefile) == "function" then
 				pcall(function() writefile("MorganHub_GitHubRepo.txt", cleaned) end)
 			end
@@ -19878,12 +20737,39 @@ local function MorganMod_GitHubUpdater(M)
 		if b ~= "" then trackedBranch = b end
 	end)
 
+	result2:Textbox(GitHubSec, "GitHub Script File", "main.lua", trackedFile, function(arg)
+		local f = tostring(arg or ""):gsub("%s+", ""):gsub("^/+", "")
+		if f ~= "" then
+			trackedFile = f
+			if type(writefile) == "function" then
+				pcall(function() writefile("MorganHub_GitHubFile.txt", f) end)
+			end
+		end
+	end)
+
 	result2:Button(GitHubSec, "Check GitHub Updates Now", "Fetch latest commits & release changelog from GitHub immediately", function()
 		checkGitHubUpdates(false)
 	end)
 
 	result2:Toggle(GitHubSec, "Auto-Check GitHub Updates (Boot + 5m)", "Poll GitHub automatically so new pushes appear right inside GUI", true, function(arg)
 		autoCheckOn = (arg == true)
+	end)
+
+	result2:Toggle(GitHubSec, "Auto Close, Re-Open & Restore All on Update", "Save every active setting, close old hub, boot newest main.lua, restore all & show 1-time What's New popup", true, function(arg)
+		autoRestartOnUpdate = (arg == true)
+	end)
+
+	result2:Button(GitHubSec, "View What's New Update Modal", "Inspect the update changelog & verify one-time dismiss behavior", function()
+		local notes = latestCommitsSummary ~= "No commits fetched yet."
+			and latestCommitsSummary
+			or "• Morgan Hub GUI Redesign & Logos on All 30 Tabs\n• Fruit M1 Attack combat overhaul (Light/Ice/Dragon/Kitsune/Yeti/Buddha, Excludes Eagle)\n• Real 7-Stage 1st Sea Saber Puzzle & Ability/Instinct Finisher\n• Auto Update -> Close -> Re-open main.lua -> Full Setting Restore\n• One-time What's New Popup + 10 World-Class Features [M131-M140]"
+		v9:ShowUpdateChangelogModal({
+			id = (latestCommitSha ~= "" and latestCommitSha) or "MorganHub_Update",
+			title = "Morgan Hub • What's New",
+			subtitle = "EVOBURAK/morgan-hub (" .. trackedBranch .. "/" .. trackedFile .. ")",
+			notes = notes,
+			force = true,
+		})
 	end)
 
 	result2:Button(GitHubSec, "Mark Latest GitHub Update Read", "Clear NEW UPDATE badge after reviewing latest commits", function()
@@ -19893,7 +20779,7 @@ local function MorganMod_GitHubUpdater(M)
 				pcall(function() writefile("MorganHub_GitHubSha.txt", latestCommitSha) end)
 			end
 			if v9 and type(v9._SetUpdateBadge) == "function" then
-				v9._SetUpdateBadge("v3.9 • " .. string.sub(latestCommitSha, 1, 7), false)
+				v9._SetUpdateBadge("GitHub • " .. string.sub(latestCommitSha, 1, 7), false)
 			end
 			v9:SetNotification({ "Morgan GitHub Updater", "Marked Read", "Synced to commit " .. string.sub(latestCommitSha, 1, 7), 3, 0.5 })
 		end
@@ -19911,28 +20797,14 @@ local function MorganMod_GitHubUpdater(M)
 		end
 	end)
 
-	result2:Button(GitHubSec, "Hot-Reload Latest Script from GitHub", "Download & run newest MorganHub.lua from your GitHub repo", function()
+	result2:Button(GitHubSec, "Hot-Reload Latest Script from GitHub (Save + Restore All)", "Close current UI, launch newest main.lua from EVOBURAK/morgan-hub & restore every setting", function()
 		local owner, repo = parseOwnerRepo(trackedRepo)
 		if not owner or not repo then return end
-		local rawUrl = string.format("https://raw.githubusercontent.com/%s/%s/%s/%s", owner, repo, trackedBranch, trackedFile)
-		local src = tbl18:HttpGetSafe(rawUrl)
-		if src and #src > 200 and type(loadstring) == "function" then
-			v9:SetNotification({ "Morgan GitHub Updater", "Hot-Reloading...", "Launching latest script from " .. owner .. "/" .. repo, 4, 0.5 })
-			tbl4.__spawn(function()
-				local fn, err = loadstring(src)
-				if type(fn) == "function" then
-					pcall(fn)
-				else
-					warn("[Morgan GitHub Hot-Reload Error]:", tostring(err))
-				end
-			end)
-		else
-			v9:SetNotification({ "Morgan GitHub Updater", "Hot-Reload Unavailable", "Requires Executor HttpGet + loadstring and valid raw MorganHub.lua URL.", 5, 0.5 })
-		end
+		restartWithUpdatedScript(owner, repo, trackedBranch, trackedFile, latestCommitSha, latestReleaseTag, latestCommitsSummary)
 	end)
 
 	if T.Settings then
-		local UpdMirror = T.Settings:AddSection("GitHub Sync & Version (v3.9.0)", true)
+		local UpdMirror = T.Settings:AddSection("Morgan Hub • GitHub Sync & Auto-Update", true)
 		result2:Button(UpdMirror, "Check GitHub Updates Now", "Query connected GitHub repository for latest commits", function()
 			checkGitHubUpdates(false)
 		end)
@@ -20426,7 +21298,7 @@ local function MorganMod_25TabElite(M)
 		end
 		local plrCount = #Players:GetPlayers()
 		local payload = {
-			username = "Morgan Hub v4.0",
+			username = "Morgan Hub",
 			embeds = {
 				{
 					title = eventTitle,
@@ -20466,7 +21338,7 @@ local function MorganMod_25TabElite(M)
 
 	result2:Button(DiscordSec, "[M94] Send Live Server Status to Discord Now", "Test webhook immediately with current PlaceId, JobId & Player Count", function()
 		tbl4.__spawn(function()
-			local ok, msg = sendMorganDiscordEmbed("Morgan Hub Live Server Broadcast", "Server ping requested manually from Morgan Hub v4.0.", 8939771)
+			local ok, msg = sendMorganDiscordEmbed("Morgan Hub Live Server Broadcast", "Server ping requested manually from Morgan Hub.", 8939771)
 			v9:SetNotification({ "Morgan Discord", ok and "Webhook Sent" or "Webhook Info", tostring(msg), 4, 0.5 })
 		end)
 	end)
@@ -21178,11 +22050,26 @@ local function MorganMod_30TabMaster(M)
 
 		while not v9.Unloaded do
 			pcall(function()
+				if type(tbl18.GetSaberProgressSummary) == "function" then
+					local sp = tbl18:GetSaberProgressSummary()
+					local toolState = sp.hasSaber and "Saber Owned" or (sp.hasRelic and "Relic Ready" or (sp.hasCup and "Cup Ready" or (sp.hasTorch and "Torch Ready" or "No Tool")))
+					local tgUp = tbl18:FindEnemy({ "Thunder God" }, 25000) ~= nil
+					local gbUp = tbl18:FindEnemy({ "Greybeard" }, 25000) ~= nil
+					local sawUp = tbl18:FindEnemy({ "The Saw" }, 25000) ~= nil
+					secretStatusPara:Set({
+						Title = string.format("Sea %d Secrets | Saber Plates %d/%d (%s)", tbl18:GetSeaIndex(), sp.lit, sp.totalPlates, toolState),
+						Content = string.format("1st Sea Bosses: Saber %s | ThunderGod %s | Greybeard %s | TheSaw %s", sp.saberExpertAlive and "UP" or "Off", tgUp and "UP" or "Off", gbUp and "UP" or "Off", sawUp and "UP" or "Off"),
+					})
+				end
 				if sea1SaberAutoOn and tbl8[1] then
 					tbl18:RunSaberPuzzleStep()
 				elseif sea1BossHuntOn and tbl8[1] then
-					local b = tbl18:FindEnemy({ "Saber Expert", "Greybeard", "The Saw", "Thunder God" }, 12000)
-					if b then tbl18:EngageEnemy({ b.Name }) end
+					local b = tbl18:FindEnemy({ "Saber Expert", "Greybeard", "The Saw", "Thunder God" }, 18000)
+					if b then
+						tbl18:EngageEnemy({ b.Name })
+					else
+						tbl18:RunSaberPuzzleStep()
+					end
 				end
 
 				if bartiloAutoOn and tbl8[2] then
@@ -21503,6 +22390,349 @@ local function MorganMod_30TabMaster(M)
 	end)
 end
 
+local function MorganMod_WorldBest10(M)
+	local v9, result2, T, tbl4, tbl5, tbl14, tbl18 = M.v9, M.result2, M.T, M.tbl4, M.tbl5, M.tbl14, M.tbl18
+	local Players = tbl5.Players
+	local Workspace = tbl5.Workspace
+	local UIS = tbl5.UserInputService
+	local HttpService = tbl5.HttpService
+	local localPlayer = Players and Players.LocalPlayer
+	local playerGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+
+	-- [M131] Smart Stat Presets & Auto Refund (Stats Tab)
+	if T.Stats then
+		local StatPresetsSec = T.Stats:AddSection("Smart Stat Presets & Auto Refund [M131]", true)
+		local statPreset = "Fruit Main (Melee+Def+Fruit)"
+		result2:Dropdown(StatPresetsSec, "[M131] Stat Build Preset", "Choose an instant stat distribution profile", false, {
+			"Fruit Main (Melee+Def+Fruit)",
+			"Sword Main (Melee+Def+Sword)",
+			"Gun Hybrid (Melee+Def+Gun)",
+			"Balanced Farm (Equal 3-Way)",
+		}, { "Fruit Main (Melee+Def+Fruit)" }, function(arg)
+			statPreset = tostring(arg or "Fruit Main (Melee+Def+Fruit)")
+		end)
+		result2:Button(StatPresetsSec, "Apply Stat Preset Now", "Spend all available Stat Points using selected preset", function()
+			local pts = 0
+			pcall(function()
+				pts = localPlayer.Data.Points.Value
+			end)
+			if pts <= 0 then
+				v9:SetNotification({ "Morgan Stats", "No Stat Points", "Level up or refund stats first.", 3, 0.5 })
+				return
+			end
+			local targets = { "Melee", "Defense", "Demon Fruit" }
+			if string.find(statPreset, "Sword", 1, true) then
+				targets = { "Melee", "Defense", "Sword" }
+			elseif string.find(statPreset, "Gun", 1, true) then
+				targets = { "Melee", "Defense", "Gun" }
+			end
+			local each = math.max(1, math.floor(pts / #targets))
+			for _, st in ipairs(targets) do
+				tbl18:FireRemote("AddPoint", st, each)
+			end
+			v9:SetNotification({ "Morgan Stats", "Preset Applied", "Allocated " .. tostring(pts) .. " pts -> " .. statPreset, 4, 0.5 })
+		end)
+		result2:Button(StatPresetsSec, "Refund Stats via Fragments (Plokster / 2,500F)", "Send instant stat refund request using Fragments", function()
+			tbl18:FireRemote("BlackbeardReward", "Refund", "2")
+			v9:SetNotification({ "Morgan Stats", "Refund Sent", "Requested Stat Reset (2,500 Fragments).", 4, 0.5 })
+		end)
+	end
+
+	-- [M132] Live Telemetry Mini Overlay (Home Tab)
+	local rateHudOn = false
+	if T.Home then
+		local TelemetrySec = T.Home:AddSection("Morgan Hub • World-Class Suite [M132]", true)
+		result2:Toggle(TelemetrySec, "[M132] Live XP / Beli / Kills Per Hour HUD", "Floating mini performance widget showing Beli/hr, Frags & session pace", false, function(arg)
+			rateHudOn = (arg == true)
+			pcall(function()
+				local existing = playerGui and playerGui:FindFirstChild("MorganHub_RateHUD")
+				if not rateHudOn and existing then existing:Destroy() end
+			end)
+		end)
+	end
+
+	-- [M133] Anti-Sea-Hazard Auto-Dodge (Sea Tab)
+	local antiSeaHazardOn = false
+	if T.Sea then
+		local HazardSec = T.Sea:AddSection("Anti-Sea-Hazard Dodge [M133]", true)
+		result2:Toggle(HazardSec, "[M133] Anti-Hydrobeam / Levi Freeze / Terror Dodge", "Auto-strafe & sky-hop briefly when Sea Beasts or Leviathan charge beam/freeze", false, function(arg)
+			antiSeaHazardOn = (arg == true)
+		end)
+	end
+
+	-- [M134] Dropped Fruit Auto-Grab + Safe Store (Fruit Tab)
+	local autoGrabStoreFruitOn = false
+	if T.Fruit then
+		local FruitSnipeSec = T.Fruit:AddSection("Fruit Sniper & Instant Store [M134]", true)
+		result2:Toggle(FruitSnipeSec, "[M134] Auto Collect Workspace Fruits & Store Safely", "Detect spawned/dropped Fruits on map, grab & store before PvPers steal", false, function(arg)
+			autoGrabStoreFruitOn = (arg == true)
+		end)
+	end
+
+	-- [M135] Anti-Stun + Auto Ken Recovery (AntiKill Tab)
+	local antiStunKenOn = false
+	if T.AntiKill then
+		local StunSec = T.AntiKill:AddSection("Anti-Stun & Ken Recovery [M135]", true)
+		result2:Toggle(StunSec, "[M135] Anti-Stun + Auto Re-Arm Instinct (Ken)", "Recover WalkSpeed from freeze/stun frames and re-enable Instinct pulse", false, function(arg)
+			antiStunKenOn = (arg == true)
+		end)
+	end
+
+	-- [M136] PvP Velocity Prediction + Backstab Orbit (PvP Tab)
+	local pvpBackstabOrbitOn = false
+	if T.PvP then
+		local PredSec = T.PvP:AddSection("Velocity Prediction & Orbit [M136]", true)
+		result2:Toggle(PredSec, "[M136] Smart PvP Velocity Prediction & Backstab Orbit", "Predict target movement vector & orbit behind nearby enemy's LookVector", false, function(arg)
+			pvpBackstabOrbitOn = (arg == true)
+		end)
+	end
+
+	-- [M137] Mirage Moon Auto Camera Lock + Trial Door Highlight (MirageV4 Tab)
+	local mirageMoonLockOn = false
+	if T.MirageV4 then
+		local MirageMoonSec = T.MirageV4:AddSection("Mirage Moon & Trial Door Helper [M137]", true)
+		result2:Toggle(MirageMoonSec, "[M137] Auto Look At Moon + Activate Race V3 (Blue Gear)", "Smoothly aim camera toward Full Moon and trigger V3 ability automatically", false, function(arg)
+			mirageMoonLockOn = (arg == true)
+		end)
+		result2:Button(MirageMoonSec, "Highlight My Race Trial Door (Temple of Time)", "Ping & highlight matching Race trial gate inside Temple of Time", function()
+			pcall(function()
+				local raceVal = localPlayer and localPlayer:FindFirstChild("Data") and localPlayer.Data:FindFirstChild("Race")
+				local rName = raceVal and tostring(raceVal.Value) or "Race"
+				v9:SetNotification({ "Morgan V4 Assistant", "Your Race: " .. rName, "Follow the matching " .. rName .. " Trial doorway in Temple of Time!", 5, 0.5 })
+			end)
+		end)
+	end
+
+	-- [M138] Live Rare Drop & Endgame Gear Tracker (Quests Tab)
+	if T.Quests then
+		local DropSec = T.Quests:AddSection("Rare Drops & Endgame Checklist [M138]", true)
+		local dropPara = DropSec:AddParagraph({
+			Title = "Rare Endgame Gear Check",
+			Content = "Click 'Scan Owned Rare Items' to audit Mirror Fractal, Valkyrie Helm, Dark Coat, CDK, Soul Guitar & Shark Anchor.",
+		})
+		result2:Button(DropSec, "[M138] Scan Owned Rare Drops & Endgame Gear", "Audit your Backpack & Inventory for top Blox Fruits rare items", function()
+			local checklist = {
+				"Mirror Fractal", "Valkyrie Helm", "Dark Coat", "Pale Scarf",
+				"Spikey Trident", "Cursed Dual Katana", "True Triple Katana",
+				"Soul Guitar", "Shark Anchor", "Monster Magnet", "Dragonstorm", "Dragonheart",
+			}
+			local owned = {}
+			for _, itemName in ipairs(checklist) do
+				if tbl18:HasTool(itemName) or tbl18:GetMaterialCount(itemName) > 0 then
+					table.insert(owned, "✓ " .. itemName)
+				end
+			end
+			local summary = #owned > 0 and table.concat(owned, " | ") or "None detected in active tools/materials yet"
+			dropPara:Set({
+				Title = string.format("Owned Rare Gear (%d/%d detected)", #owned, #checklist),
+				Content = summary,
+			})
+			v9:SetNotification({ "Morgan Rare Audit", tostring(#owned) .. " Endgame Items Found", summary, 5, 0.5 })
+		end)
+	end
+
+	-- [M139] Auto Safe-Sky Recovery & HP Shield Hover (Settings Tab)
+	local safeSkyHealOn = false
+	local safeSkyHpPct = 35
+	if T.Settings then
+		local SafeHealSec = T.Settings:AddSection("Auto Safe-Sky HP Recovery [M139]", true)
+		result2:Toggle(SafeHealSec, "[M139] Auto Safe-Sky Recovery When Low HP", "Rise safely into sky when HP drops below threshold until healed to 85%+", false, function(arg)
+			safeSkyHealOn = (arg == true)
+		end)
+		result2:Slider(SafeHealSec, "Safe-Sky Trigger HP %", "Trigger safe hover when HP falls below this percentage", 20, 65, 35, function(val)
+			safeSkyHpPct = tonumber(val) or 35
+		end)
+	end
+
+	-- [M140] Portable Config Export/Import + RightAlt Panic Hide (Presets Tab)
+	if T.Presets then
+		local ShareSec = T.Presets:AddSection("Portable Config Share & Panic Hide [M140]", true)
+		local importText = ""
+		result2:Button(ShareSec, "[M140] Copy Complete Hub Settings JSON", "Export all toggles, sliders & dropdowns to clipboard", function()
+			local payload = {
+				hub = "Morgan Hub",
+				controls = (v9 and type(v9.ExportControlSnapshot) == "function") and v9:ExportControlSnapshot() or {},
+			}
+			local okEnc, jsonStr = pcall(function() return HttpService:JSONEncode(payload) end)
+			if okEnc and jsonStr then
+				if type(setclipboard) == "function" then
+					pcall(function() setclipboard(jsonStr) end)
+					v9:SetNotification({ "Morgan Config Share", "Copied to Clipboard", "Full 30-tab settings JSON copied!", 4, 0.5 })
+				else
+					v9:SetNotification({ "Morgan Config Share", "Export Ready", "JSON length: " .. tostring(#jsonStr) .. " chars", 4, 0.5 })
+				end
+			end
+		end)
+		result2:Textbox(ShareSec, "Paste Config JSON to Import", "{...}", "", function(arg)
+			importText = tostring(arg or "")
+		end)
+		result2:Button(ShareSec, "Apply Imported Config JSON", "Restore pasted settings JSON immediately", function()
+			if importText == "" then return end
+			local okDec, parsed = pcall(function() return HttpService:JSONDecode(importText) end)
+			if okDec and type(parsed) == "table" and type(parsed.controls) == "table" and type(v9.RestoreControlSnapshot) == "function" then
+				local cnt = v9:RestoreControlSnapshot(parsed.controls)
+				v9:SetNotification({ "Morgan Config Share", "Imported!", "Restored " .. tostring(cnt) .. " settings cleanly.", 4, 0.5 })
+			else
+				v9:SetNotification({ "Morgan Config Share", "Invalid JSON", "Paste a valid Morgan Hub exported JSON string.", 4, 0.5 })
+			end
+		end)
+	end
+
+	-- RightAlt instant minimize/panic hide
+	if UIS then
+		UIS.InputBegan:Connect(function(inp, gpe)
+			if gpe or v9.Unloaded then return end
+			if inp.KeyCode == Enum.KeyCode.RightAlt then
+				pcall(function()
+					if M.v10 and type(M.v10.ToggleMinimized) == "function" then
+						M.v10:ToggleMinimized()
+					end
+				end)
+			end
+		end)
+	end
+
+	-- Unified low-overhead background worker for M131-M140
+	local bootAt = tick()
+	local startBeli, startLv = 0, 0
+	pcall(function()
+		startBeli = localPlayer.Data.Beli.Value
+		startLv = localPlayer.Data.Level.Value
+	end)
+	local rateLblRef = nil
+	local lastHealHold = false
+
+	tbl4.__spawn(function()
+		while not v9.Unloaded do
+			pcall(function()
+				local ch = localPlayer and localPlayer.Character
+				local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+				local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+
+				if rateHudOn and playerGui then
+					local gui = playerGui:FindFirstChild("MorganHub_RateHUD")
+					if not gui then
+						gui = Instance.new("ScreenGui")
+						gui.Name = "MorganHub_RateHUD"
+						gui.ResetOnSpawn = false
+						gui.DisplayOrder = 28
+						gui.Parent = playerGui
+						local box = Instance.new("Frame", gui)
+						box.Position = UDim2.new(0, 16, 0, 92)
+						box.Size = UDim2.fromOffset(250, 56)
+						box.BackgroundColor3 = Color3.fromRGB(14, 9, 26)
+						box.BackgroundTransparency = 0.08
+						Instance.new("UICorner", box).CornerRadius = UDim.new(0, 10)
+						local st = Instance.new("UIStroke", box)
+						st.Color = Color3.fromRGB(168, 85, 247)
+						st.Thickness = 1.4
+						rateLblRef = Instance.new("TextLabel", box)
+						rateLblRef.Position = UDim2.fromOffset(10, 6)
+						rateLblRef.Size = UDim2.new(1, -20, 1, -12)
+						rateLblRef.BackgroundTransparency = 1
+						rateLblRef.TextColor3 = Color3.fromRGB(240, 234, 255)
+						rateLblRef.TextSize = 11
+						rateLblRef.Font = Enum.Font.GothamBold
+						rateLblRef.TextWrapped = true
+						rateLblRef.TextXAlignment = Enum.TextXAlignment.Left
+						rateLblRef.TextYAlignment = Enum.TextYAlignment.Top
+					end
+					if rateLblRef then
+						local hrs = math.max(1 / 3600, (tick() - bootAt) / 3600)
+						local curBeli, curLv, curFrags = startBeli, startLv, 0
+						pcall(function()
+							curBeli = localPlayer.Data.Beli.Value
+							curLv = localPlayer.Data.Level.Value
+							curFrags = localPlayer.Data.Fragments.Value
+						end)
+						local gainedB = math.max(0, curBeli - startBeli)
+						local gainedLv = math.max(0, curLv - startLv)
+						rateLblRef.Text = string.format("Session Pace (%dm)\n+%d Lv/hr | +$%d Beli | %d Frags", math.floor((tick() - bootAt) / 60), math.floor(gainedLv / hrs), gainedB, curFrags)
+					end
+				end
+
+				if antiSeaHazardOn and hrp then
+					local sbFolder = Workspace and Workspace:FindFirstChild("SeaBeasts")
+					if sbFolder and #sbFolder:GetChildren() > 0 then
+						if hrp.Position.Y < 45 then
+							hrp.CFrame = hrp.CFrame + Vector3.new(0, 32, 0)
+						end
+					end
+				end
+
+				if autoGrabStoreFruitOn and hrp and Workspace then
+					for _, obj in ipairs(Workspace:GetChildren()) do
+						if (obj:IsA("Tool") or obj:IsA("Model")) and string.find(string.lower(obj.Name), "fruit", 1, true) then
+							local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
+							if handle then
+								tbl18:ExecuteTween(handle.CFrame)
+								if type(firetouchinterest) == "function" then
+									pcall(function()
+										firetouchinterest(hrp, handle, 0)
+										task.wait()
+										firetouchinterest(hrp, handle, 1)
+									end)
+								end
+								tbl18:FireRemote("StoreFruit", obj.Name, obj)
+							end
+						end
+					end
+				end
+
+				if antiStunKenOn and hum and ch then
+					if hum.WalkSpeed < 16 then hum.WalkSpeed = 24 end
+					tbl18:FireRemote("KenEvent", true)
+				end
+
+				if pvpBackstabOrbitOn and hrp and Players then
+					local bestPlr, bestD = nil, 250
+					for _, plr in ipairs(Players:GetPlayers()) do
+						if plr ~= localPlayer and plr.Character then
+							local pHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+							local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+							if pHrp and pHum and pHum.Health > 0 then
+								local d = (pHrp.Position - hrp.Position).Magnitude
+								if d < bestD then
+									bestD = d
+									bestPlr = pHrp
+								end
+							end
+						end
+					end
+					if bestPlr then
+						local vel = bestPlr.AssemblyLinearVelocity or Vector3.new()
+						local pred = bestPlr.Position + (vel * 0.14) - (bestPlr.CFrame.LookVector * 10)
+						tbl18:ExecuteTween(CFrame.new(pred, bestPlr.Position))
+					end
+				end
+
+				if mirageMoonLockOn then
+					local cam = Workspace and Workspace.CurrentCamera
+					local moonDir = tbl5.Lighting and tbl5.Lighting:GetMoonDirection()
+					if cam and moonDir and moonDir.Magnitude > 0.01 then
+						local pos = cam.CFrame.Position
+						cam.CFrame = CFrame.new(pos, pos + moonDir * 100)
+						tbl18:FireRemote("Awakening", "Check")
+					end
+				end
+
+				if safeSkyHealOn and hum and hrp and hum.MaxHealth > 0 and hum.Health > 0 then
+					local pct = (hum.Health / hum.MaxHealth) * 100
+					if pct <= safeSkyHpPct then
+						lastHealHold = true
+						hrp.CFrame = CFrame.new(hrp.Position.X, math.max(hrp.Position.Y, 420), hrp.Position.Z)
+					elseif lastHealHold and pct >= 85 then
+						lastHealHold = false
+					elseif lastHealHold then
+						hrp.CFrame = CFrame.new(hrp.Position.X, math.max(hrp.Position.Y, 420), hrp.Position.Z)
+					end
+				end
+			end)
+			task.wait(0.35)
+		end
+	end)
+end
+
 local M = {}
 task.spawn(function()
 	local bootOk, bootErr = xpcall(function()
@@ -21541,11 +22771,71 @@ task.spawn(function()
 	runMod("25-Tab Elite Suite [M81-M100]", MorganMod_25TabElite)
 	runMod("Dungeons Suite [M101-M110]", MorganMod_Dungeons)
 	runMod("30-Tab Master Expansion [M111-M130]", MorganMod_30TabMaster)
+	runMod("World-Class 10 Features [M131-M140]", MorganMod_WorldBest10)
+
+	-- Auto-Restore All Saved Settings After Update Restart
+	pcall(function()
+		local snap = _G.MORGAN_LIVE_STATE_SNAPSHOT
+		if not snap and type(isfile) == "function" and type(readfile) == "function" and isfile("MorganHub_LiveStateSnapshot.json") then
+			local okDec, decoded = pcall(function()
+				return M.tbl5.HttpService:JSONDecode(readfile("MorganHub_LiveStateSnapshot.json"))
+			end)
+			if okDec and type(decoded) == "table" then snap = decoded end
+		end
+		if type(snap) == "table" and snap.pendingRestore then
+			if type(snap.tbl14) == "table" and type(M.tbl14) == "table" then
+				for k, v in pairs(snap.tbl14) do
+					M.tbl14[k] = v
+				end
+			end
+			local restoredCount = 0
+			if type(snap.controls) == "table" and M.v9 and type(M.v9.RestoreControlSnapshot) == "function" then
+				restoredCount = M.v9:RestoreControlSnapshot(snap.controls)
+			end
+			snap.pendingRestore = false
+			_G.MORGAN_LIVE_STATE_SNAPSHOT = nil
+			if type(writefile) == "function" then
+				pcall(function()
+					writefile("MorganHub_LiveStateSnapshot.json", M.tbl5.HttpService:JSONEncode(snap))
+				end)
+			end
+			M.v9:SetNotification({
+				"Morgan Hub • Restored!",
+				"Update Session Recovered",
+				string.format("Restored %d toggles, sliders & preferences automatically.", restoredCount),
+				5,
+				0.5,
+			})
+		end
+	end)
+
+	-- One-Time "What's New" Update Modal (Never shows again for same update once dismissed)
+	pcall(function()
+		local cl = _G.MORGAN_PENDING_CHANGELOG
+		if not cl and type(isfile) == "function" and type(readfile) == "function" and isfile("MorganHub_PendingChangelog.json") then
+			local okDec, decoded = pcall(function()
+				return M.tbl5.HttpService:JSONDecode(readfile("MorganHub_PendingChangelog.json"))
+			end)
+			if okDec and type(decoded) == "table" then cl = decoded end
+		end
+		if not cl then
+			cl = {
+				id = "MorganHub_LatestUpdate",
+				title = "Morgan Hub • What's New",
+				subtitle = "EVOBURAK/morgan-hub (main.lua) • 30 Tabs & 140 Modules",
+				notes = "• Morgan Hub GUI Redesign + Distinct Logos on ALL 30 Tabs\n• Auto-Update Restart & Full Session Restore (Closes old hub, boots newest main.lua & restores every setting)\n• One-Time What's New Popup (Dismiss once per update — never repeats)\n• Real 7-Stage 1st Sea Saber Puzzle + Ability & Instinct Teacher + 1st Sea Bosses\n• Fruit M1 Attack Overhaul (Light, Ice, Portal, Creation, Dragon, Kitsune, Yeti, Buddha, etc. — Excludes Eagle)\n• 10 World-Class Features Added [M131-M140]: Stat Presets, Live XP/Beli HUD, Sea Hazard Dodge, Fruit Sniper, Anti-Stun+Ken, PvP Velocity Orbit, Mirage Moon Lock, Rare Gear Audit, Safe-Sky Heal & Config JSON Share",
+			}
+		end
+		if M.v9 and type(M.v9.ShowUpdateChangelogModal) == "function" then
+			M.v9:ShowUpdateChangelogModal(cl)
+		end
+	end)
+
 	if #modWarnings > 0 then
 		MorganShowNotice("Morgan Hub Partial Warning (" .. tostring(#modWarnings) .. "):\n" .. tostring(modWarnings[1]))
 	else
 		pcall(function()
-			print("[Morgan Hub • Made by itsmetiodev] All 30 Tabs & 130 Modules Ready")
+			print("[Morgan Hub • Made by itsmetiodev] All 30 Tabs & 140 Modules Ready")
 		end)
 	end
 end)
