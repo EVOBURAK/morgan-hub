@@ -968,37 +968,95 @@ local function MorganCreateFallbackLib()
 
 		local isTouchDevice = pcall(function() return UserInputService.TouchEnabled end) and UserInputService.TouchEnabled or false
 		local scrollSyncRegistry = {}
-		local function getEffectiveUIScale(guiObj)
-			local total = 1
-			pcall(function()
-				local cur = guiObj
-				local guard = 0
-				while cur and guard < 24 do
-					guard += 1
-					if cur:IsA("ScreenGui") then break end
-					for _, ch in ipairs(cur:GetChildren()) do
-						if ch:IsA("UIScale") then
-							local s = tonumber(ch.Scale) or 1
-							if s > 0.05 then
-								total = total * s
-							end
-						end
-					end
-					cur = cur.Parent
+		local registeredScrollFrames = {}
+		local cachedScaleObj = nil
+		local function getEffectiveUIScale()
+			if not (cachedScaleObj and cachedScaleObj.Parent == main) then
+				cachedScaleObj = main and main:FindFirstChild("MorganResponsiveScale") or nil
+			end
+			if cachedScaleObj and cachedScaleObj:IsA("UIScale") then
+				local s = tonumber(cachedScaleObj.Scale) or 1
+				if s > 0.05 then
+					return math.clamp(s, 0.25, 4)
 				end
-			end)
-			return math.clamp(total, 0.25, 4)
+			end
+			return 1
 		end
 
 		local function refreshAllScrolls()
 			for i = #scrollSyncRegistry, 1, -1 do
 				local fn = scrollSyncRegistry[i]
 				if type(fn) == "function" then
-					pcall(fn)
+					pcall(fn, false)
 				end
 			end
 		end
 		lib._RefreshAllScrolls = refreshAllScrolls
+
+		-- Single shared Touch drag-scroll fallback (prevents creating 300+ global UIS listeners on startup)
+		if UserInputService and isTouchDevice then
+			local dragSf, dragStartPos, dragLastY, dragNativeStartY = nil, nil, 0, 0
+			local function findVisibleScrollAt(pos)
+				local bestSf = nil
+				local bestArea = math.huge
+				for i = #registeredScrollFrames, 1, -1 do
+					local sf = registeredScrollFrames[i]
+					if not (sf and sf.Parent) then
+						table.remove(registeredScrollFrames, i)
+					elseif sf.Visible and sf.ScrollingEnabled then
+						local ap = sf.AbsolutePosition
+						local as = sf.AbsoluteSize
+						if as.X > 4 and as.Y > 4 and pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y) then
+							local area = as.X * as.Y
+							-- Prefer innermost (smallest) visible ScrollingFrame (e.g. open dropdown drawer)
+							if area < bestArea then
+								bestArea = area
+								bestSf = sf
+							end
+						end
+					end
+				end
+				return bestSf
+			end
+			UserInputService.InputBegan:Connect(function(inp)
+				if lib.Unloaded or inp.UserInputType ~= Enum.UserInputType.Touch then return end
+				local hitSf = findVisibleScrollAt(inp.Position)
+				if hitSf then
+					dragSf = hitSf
+					dragStartPos = inp.Position
+					dragLastY = inp.Position.Y
+					dragNativeStartY = hitSf.CanvasPosition.Y
+				end
+			end)
+			UserInputService.InputChanged:Connect(function(inp)
+				if not dragSf or lib.Unloaded or inp.UserInputType ~= Enum.UserInputType.Touch then return end
+				if not (dragSf.Parent and dragSf.Visible) then dragSf = nil return end
+				local totalDx = math.abs(inp.Position.X - dragStartPos.X)
+				local totalDy = math.abs(inp.Position.Y - dragStartPos.Y)
+				if totalDx > totalDy * 1.15 and totalDx > 10 then
+					dragSf = nil
+					return
+				end
+				if totalDy > 10 then
+					local scale = getEffectiveUIScale()
+					local dy = (dragLastY - inp.Position.Y) / scale
+					dragLastY = inp.Position.Y
+					local curY = dragSf.CanvasPosition.Y
+					if math.abs(curY - dragNativeStartY) < 2 then
+						local viewH = (dragSf.AbsoluteWindowSize.Y > 0 and dragSf.AbsoluteWindowSize.Y or dragSf.AbsoluteSize.Y) / scale
+						local maxY = math.max(0, dragSf.CanvasSize.Y.Offset - viewH)
+						local nextY = math.clamp(curY + dy, 0, maxY)
+						dragSf.CanvasPosition = Vector2.new(0, nextY)
+						dragNativeStartY = nextY
+					end
+				end
+			end)
+			UserInputService.InputEnded:Connect(function(inp)
+				if inp.UserInputType == Enum.UserInputType.Touch then
+					dragSf = nil
+				end
+			end)
+		end
 
 		local function bindReliableScroll(sf, layout, extraPad, thickness)
 			if not (sf and layout) then return function() end end
@@ -1015,41 +1073,45 @@ local function MorganCreateFallbackLib()
 			local padTopPx = uiPad and uiPad.PaddingTop.Offset or 0
 			local padBotPx = uiPad and uiPad.PaddingBottom.Offset or 0
 			local listGapPx = (layout:IsA("UIListLayout") and layout.Padding.Offset) or 0
-
-			local function getLogicalContentHeight()
-				local scale = getEffectiveUIScale(sf)
-				local layoutH = (layout.AbsoluteContentSize.Y or 0) / scale
-				local childSum = 0
-				local visCount = 0
-				for _, ch in ipairs(sf:GetChildren()) do
-					if ch:IsA("GuiObject") and ch.Visible then
-						visCount += 1
-						local chH = ch.AbsoluteSize.Y / scale
-						if chH < 1 and ch.Size.Y.Offset > 0 then
-							chH = ch.Size.Y.Offset
-						end
-						childSum += chH
-					end
-				end
-				if visCount > 1 then
-					childSum += (visCount - 1) * listGapPx
-				end
-				local rawH = math.max(layoutH, childSum)
-				return math.ceil(rawH + padTopPx + padBotPx + padPx)
-			end
+			local syncQueued = false
+			local isDirty = true
 
 			local function getMaxCanvasY()
-				local scale = getEffectiveUIScale(sf)
+				local scale = getEffectiveUIScale()
 				local viewH = (sf.AbsoluteWindowSize.Y > 0 and sf.AbsoluteWindowSize.Y or sf.AbsoluteSize.Y) / scale
-				local canvasH = sf.CanvasSize.Y.Offset
-				return math.max(0, canvasH - viewH)
+				return math.max(0, sf.CanvasSize.Y.Offset - viewH)
 			end
 
-			local function sync()
+			local function doSyncNow()
+				syncQueued = false
 				pcall(function()
 					if not sf or not sf.Parent then return end
-					local totalH = math.max(0, getLogicalContentHeight())
-					sf.CanvasSize = UDim2.fromOffset(0, totalH)
+					if not sf.Visible then
+						isDirty = true
+						return
+					end
+					isDirty = false
+					local scale = getEffectiveUIScale()
+					local layoutH = (layout.AbsoluteContentSize.Y or 0) / scale
+					local childSum = 0
+					local visCount = 0
+					for _, ch in ipairs(sf:GetChildren()) do
+						if ch:IsA("GuiObject") and ch.Visible then
+							visCount += 1
+							local chH = ch.AbsoluteSize.Y / scale
+							if chH < 1 and ch.Size.Y.Offset > 0 then
+								chH = ch.Size.Y.Offset
+							end
+							childSum += chH
+						end
+					end
+					if visCount > 1 then
+						childSum += (visCount - 1) * listGapPx
+					end
+					local totalH = math.max(0, math.ceil(math.max(layoutH, childSum) + padTopPx + padBotPx + padPx))
+					if sf.CanvasSize.Y.Offset ~= totalH then
+						sf.CanvasSize = UDim2.fromOffset(0, totalH)
+					end
 					local maxY = getMaxCanvasY()
 					if sf.CanvasPosition.Y > maxY then
 						sf.CanvasPosition = Vector2.new(0, maxY)
@@ -1057,6 +1119,17 @@ local function MorganCreateFallbackLib()
 						sf.CanvasPosition = Vector2.new(0, 0)
 					end
 				end)
+			end
+
+			local function sync()
+				if not (sf and sf.Parent) then return end
+				if not sf.Visible then
+					isDirty = true
+					return
+				end
+				if syncQueued then return end
+				syncQueued = true
+				task.defer(doSyncNow)
 			end
 
 			-- Reliable MouseWheel handler (fixes BlueStacks / Android emulators & buttons eating wheel)
@@ -1069,7 +1142,6 @@ local function MorganCreateFallbackLib()
 						local step = -dz * 54
 						task.defer(function()
 							if not (sf and sf.Parent) then return end
-							-- Only apply if native engine didn't already move CanvasPosition
 							if math.abs(sf.CanvasPosition.Y - beforeY) < 2 then
 								local nextY = math.clamp(beforeY + step, 0, getMaxCanvasY())
 								sf.CanvasPosition = Vector2.new(0, nextY)
@@ -1079,75 +1151,23 @@ local function MorganCreateFallbackLib()
 				end
 			end)
 
-			-- Reliable vertical touch / drag-scroll fallback for BlueStacks when dragging over TextButtons
-			local dragActive, dragStartPos, dragLastY, dragNativeStartY = false, nil, 0, 0
-			local function isPointInsideSf(pos)
-				local ap = sf.AbsolutePosition
-				local as = sf.AbsoluteSize
-				return pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y)
-			end
-			if UserInputService then
-				UserInputService.InputBegan:Connect(function(inp)
-					if not (sf and sf.Parent and sf.Visible and sf.ScrollingEnabled) then return end
-					if inp.UserInputType ~= Enum.UserInputType.Touch then return end
-					if isPointInsideSf(inp.Position) then
-						dragActive = true
-						dragStartPos = inp.Position
-						dragLastY = inp.Position.Y
-						dragNativeStartY = sf.CanvasPosition.Y
-					end
-				end)
-				UserInputService.InputChanged:Connect(function(inp)
-					if not dragActive or inp.UserInputType ~= Enum.UserInputType.Touch then return end
-					if not (sf and sf.Parent and sf.Visible) then dragActive = false return end
-					local totalDx = math.abs(inp.Position.X - dragStartPos.X)
-					local totalDy = math.abs(inp.Position.Y - dragStartPos.Y)
-					-- Yield to horizontal sliders
-					if totalDx > totalDy * 1.15 and totalDx > 10 then
-						dragActive = false
-						return
-					end
-					if totalDy > 10 then
-						local scale = getEffectiveUIScale(sf)
-						local dy = (dragLastY - inp.Position.Y) / scale
-						dragLastY = inp.Position.Y
-						local curY = sf.CanvasPosition.Y
-						-- Only intervene if native scroll stayed stuck near start position
-						if math.abs(curY - dragNativeStartY) < 2 then
-							local nextY = math.clamp(curY + dy, 0, getMaxCanvasY())
-							sf.CanvasPosition = Vector2.new(0, nextY)
-							dragNativeStartY = nextY
-						end
-					end
-				end)
-				UserInputService.InputEnded:Connect(function(inp)
-					if inp.UserInputType == Enum.UserInputType.Touch then
-						dragActive = false
-					end
-				end)
-			end
-
 			layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(sync)
-			sf:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() task.defer(sync) end)
-			sf.ChildAdded:Connect(function(ch)
-				if ch:IsA("GuiObject") then
-					pcall(function()
-						ch:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
-						ch:GetPropertyChangedSignal("Visible"):Connect(sync)
-					end)
-				end
-				task.defer(sync)
-			end)
-			sf.ChildRemoved:Connect(function() task.defer(sync) end)
+			sf:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
+			sf.ChildAdded:Connect(sync)
+			sf.ChildRemoved:Connect(sync)
 			sf:GetPropertyChangedSignal("Visible"):Connect(function()
-				if sf.Visible then
-					task.defer(sync)
+				if sf.Visible and isDirty then
+					sync()
 					task.delay(0.08, sync)
+				elseif sf.Visible then
+					sync()
 				end
 			end)
 			table.insert(scrollSyncRegistry, sync)
-			task.defer(sync)
-			task.delay(0.15, sync)
+			table.insert(registeredScrollFrames, sf)
+			if sf.Visible then
+				sync()
+			end
 			return sync
 		end
 		lib._BindReliableScroll = bindReliableScroll
@@ -8972,101 +8992,146 @@ local function MorganInitCore2(M)
 				return Vector3.new(0, 0, -1)
 			end
 
-			local wrapClosure = (type(newcclosure) == "function") and newcclosure or function(f) return f end
 			local skillKeysMap = { Z = true, X = true, C = true, V = true, F = true, TAP = true, MousePos = true, Aim = true, Shoot = true }
+			local checkcallerFn = (type(checkcaller) == "function") and checkcaller or nil
 			local localMouse = nil
 			pcall(function() localMouse = localPlayer and localPlayer:GetMouse() end)
+			local inNamecallHook = false
+			local inIndexHook = false
 
-			v21.__namecall = wrapClosure(function(arg, arg2, arg3, ...)
-				local isScriptCall = (type(checkcaller) == "function") and checkcaller() or false
-				if not isScriptCall and typeof(arg) == "Instance" then
-					local str3 = tostring(getnamecallmethod() or ""):lower()
-
-					if arg:IsA("RemoteEvent") and str3 == "fireserver" and fn16() then
-						local v23 = fn15()
-						if v23 ~= Vector3.zero then
-							local rName = tostring(arg.Name or "")
-							local aimPart = tbl31 and tbl31[1]
-
-							-- 360° Gun LeftClickRemote expects a unit direction vector from character toward target
-							if rName == "LeftClickRemote" and typeof(arg2) == "Vector3" then
-								return namecall(arg, getAimUnitDir(v23), arg3, ...)
-							-- 360° RE/ShootGunEvent expects (targetPos, { targetPart, ... }) even when facing backwards
-							elseif (string.find(rName, "ShootGun", 1, true) or string.find(rName, "Shoot", 1, true)) and typeof(arg2) == "Vector3" then
-								local hitTbl = arg3
-								if typeof(aimPart) == "Instance" and aimPart:IsA("BasePart") and aimPart.Parent then
-									if type(hitTbl) ~= "table" or #hitTbl == 0 then
-										hitTbl = { aimPart }
-									end
-								end
-								return namecall(arg, v23, hitTbl, ...)
-							elseif typeof(arg2) == "Vector3" and (rName == "RemoteEvent" or string.find(rName, "Skill", 1, true) or string.find(rName, "Fruit", 1, true) or string.find(rName, "Gun", 1, true) or string.find(rName, "Sword", 1, true)) then
-								return namecall(arg, v23, arg3, ...)
-							elseif typeof(arg2) == "CFrame" and (rName == "RemoteEvent" or string.find(rName, "Skill", 1, true) or string.find(rName, "Shoot", 1, true)) then
-								local uDir = getAimUnitDir(v23)
-								return namecall(arg, CFrame.new(v23, v23 + uDir), arg3, ...)
-							elseif typeof(arg2) == "string" and skillKeysMap[arg2] then
-								if typeof(arg3) == "Vector3" then
-									return namecall(arg, arg2, v23, ...)
-								elseif typeof(arg3) == "CFrame" then
-									local uDir = getAimUnitDir(v23)
-									return namecall(arg, arg2, CFrame.new(v23, v23 + uDir), ...)
-								end
-							end
-						end
-					elseif arg:IsA("RemoteFunction") and str3 == "invokeserver" and fn16() then
-						local v23 = fn15()
-						if v23 ~= Vector3.zero then
-							local v22 = table.pack(...)
-							local rName = tostring(arg.Name or "")
-							if rName == "LeftClickRemote" and typeof(arg2) == "Vector3" then
-								return namecall(arg, getAimUnitDir(v23), arg3, table.unpack(v22, 1, v22.n))
-							elseif typeof(arg2) == "string" and skillKeysMap[arg2] then
-								if typeof(arg3) == "Vector3" then
-									return namecall(arg, arg2, v23, table.unpack(v22, 1, v22.n))
-								elseif typeof(arg3) == "CFrame" then
-									local uDir = getAimUnitDir(v23)
-									return namecall(arg, arg2, CFrame.new(v23, v23 + uDir), table.unpack(v22, 1, v22.n))
-								end
-							end
-						end
-					end
+			v21.__namecall = function(arg, arg2, arg3, ...)
+				-- O(1) fast-path: zero overhead and zero recursion when Silent Aim is idle or already inside hook
+				if tbl31 == nil or inNamecallHook then
+					return namecall(arg, arg2, arg3, ...)
+				end
+				if checkcallerFn and checkcallerFn() then
+					return namecall(arg, arg2, arg3, ...)
 				end
 
-				return namecall(arg, arg2, arg3, ...)
-			end)
-
-			v21.__index = wrapClosure(function(arg, arg2)
-				local isScriptCall = (type(checkcaller) == "function") and checkcaller() or false
-				if not isScriptCall and fn16() then
-					if arg2 == "Part_Aim" then
-						return tbl31 and tbl31[1]
+				inNamecallHook = true
+				local mode = 0
+				local out2, out3 = arg2, arg3
+				pcall(function()
+					if typeof(arg) ~= "Instance" or not fn16() then return end
+					local method = getnamecallmethod()
+					if method ~= "FireServer" and method ~= "fireServer" and method ~= "InvokeServer" and method ~= "invokeServer" then
+						return
 					end
-					-- 360° PlayerMouse redirect (works even when looking behind / away from enemy)
-					if (arg == localMouse or (typeof(arg) == "Instance" and arg:IsA("Mouse"))) then
+					local v23 = fn15()
+					if v23 == Vector3.zero then return end
+
+					local isRemoteEvent = arg:IsA("RemoteEvent")
+					if isRemoteEvent and (method == "FireServer" or method == "fireServer") then
+						local rName = arg.Name
+						local aimPart = tbl31 and tbl31[1]
+						if rName == "LeftClickRemote" and typeof(arg2) == "Vector3" then
+							out2 = getAimUnitDir(v23)
+							mode = 1
+						elseif (string.find(rName, "ShootGun", 1, true) or string.find(rName, "Shoot", 1, true)) and typeof(arg2) == "Vector3" then
+							local hitTbl = arg3
+							if typeof(aimPart) == "Instance" and aimPart:IsA("BasePart") and aimPart.Parent then
+								if type(hitTbl) ~= "table" or #hitTbl == 0 then
+									hitTbl = { aimPart }
+								end
+							end
+							out2 = v23
+							out3 = hitTbl
+							mode = 1
+						elseif typeof(arg2) == "Vector3" and (rName == "RemoteEvent" or string.find(rName, "Skill", 1, true) or string.find(rName, "Fruit", 1, true) or string.find(rName, "Gun", 1, true) or string.find(rName, "Sword", 1, true)) then
+							out2 = v23
+							mode = 1
+						elseif typeof(arg2) == "CFrame" and (rName == "RemoteEvent" or string.find(rName, "Skill", 1, true) or string.find(rName, "Shoot", 1, true)) then
+							local uDir = getAimUnitDir(v23)
+							out2 = CFrame.new(v23, v23 + uDir)
+							mode = 1
+						elseif typeof(arg2) == "string" and skillKeysMap[arg2] then
+							if typeof(arg3) == "Vector3" then
+								out3 = v23
+								mode = 2
+							elseif typeof(arg3) == "CFrame" then
+								local uDir = getAimUnitDir(v23)
+								out3 = CFrame.new(v23, v23 + uDir)
+								mode = 2
+							end
+						end
+					elseif arg:IsA("RemoteFunction") and (method == "InvokeServer" or method == "invokeServer") then
+						local rName = arg.Name
+						if rName == "LeftClickRemote" and typeof(arg2) == "Vector3" then
+							out2 = getAimUnitDir(v23)
+							mode = 1
+						elseif typeof(arg2) == "string" and skillKeysMap[arg2] then
+							if typeof(arg3) == "Vector3" then
+								out3 = v23
+								mode = 2
+							elseif typeof(arg3) == "CFrame" then
+								local uDir = getAimUnitDir(v23)
+								out3 = CFrame.new(v23, v23 + uDir)
+								mode = 2
+							end
+						end
+					end
+				end)
+				inNamecallHook = false
+
+				if mode == 1 then
+					return namecall(arg, out2, out3, ...)
+				elseif mode == 2 then
+					return namecall(arg, arg2, out3, ...)
+				end
+				return namecall(arg, arg2, arg3, ...)
+			end
+
+			v21.__index = function(arg, arg2)
+				-- O(1) fast-path: skip 99.999% of Roblox property reads with zero recursion
+				if tbl31 == nil or inIndexHook or (arg2 ~= "Part_Aim" and arg2 ~= "Hit" and arg2 ~= "Target" and arg2 ~= "UnitRay") then
+					return index(arg, arg2)
+				end
+				if checkcallerFn and checkcallerFn() then
+					return index(arg, arg2)
+				end
+
+				inIndexHook = true
+				local hasOverride, overrideVal = false, nil
+				pcall(function()
+					if not fn16() then return end
+					if arg2 == "Part_Aim" then
+						hasOverride = true
+						overrideVal = tbl31 and tbl31[1]
+						return
+					end
+					if localMouse ~= nil and rawequal(arg, localMouse) then
 						local v23 = fn15()
 						if v23 ~= Vector3.zero then
 							if arg2 == "Hit" then
 								local uDir = getAimUnitDir(v23)
-								return CFrame.new(v23, v23 + uDir)
+								hasOverride = true
+								overrideVal = CFrame.new(v23, v23 + uDir)
 							elseif arg2 == "Target" then
 								local aimPart = tbl31 and tbl31[1]
-								if typeof(aimPart) == "Instance" and aimPart:IsA("BasePart") and aimPart.Parent then
-									return aimPart
+								if typeof(aimPart) == "Instance" and aimPart.Parent then
+									hasOverride = true
+									overrideVal = aimPart
 								end
 							elseif arg2 == "UnitRay" then
+								local uDir = getAimUnitDir(v23)
 								local cam = tbl5.Workspace and tbl5.Workspace.CurrentCamera
-								local origin = cam and cam.CFrame.Position or (v23 - getAimUnitDir(v23) * 10)
+								local origin = cam and cam.CFrame.Position or (v23 - uDir * 10)
 								local d = v23 - origin
-								return Ray.new(origin, (d.Magnitude > 0.001) and d.Unit or Vector3.new(0, 0, -1))
+								hasOverride = true
+								overrideVal = Ray.new(origin, (d.Magnitude > 0.001) and d.Unit or uDir)
 							end
 						end
 					end
+				end)
+				inIndexHook = false
+
+				if hasOverride then
+					return overrideVal
 				end
 				return index(arg, arg2)
-			end)
+			end
 
-			v21.__newindex = wrapClosure(function(arg, arg2, arg3)
+			v21.__newindex = function(arg, arg2, arg3)
 				if arg2 == "Part_Aim" and arg3 == nil then
 					tbl31 = nil
 					vector = Vector3.zero
@@ -9074,7 +9139,7 @@ local function MorganInitCore2(M)
 				end
 
 				return newindex(arg, arg2, arg3)
-			end)
+			end
 
 			setreadonly(v21, true)
 		end)
@@ -25445,13 +25510,19 @@ task.spawn(function()
 		return
 	end
 	local modWarnings = {}
+	local modBootCount = 0
 	local function runMod(name, fn)
+		modBootCount += 1
 		local ok, err = xpcall(function()
 			fn(M)
 		end, debug.traceback)
 		if not ok then
 			table.insert(modWarnings, name .. ": " .. tostring(err))
 			warn("[Morgan Hub " .. name .. " Warning]:", tostring(err))
+		end
+		-- Yield briefly every 3 modules so BlueStacks/Android never ANR-crashes on startup
+		if modBootCount % 3 == 0 then
+			task.wait()
 		end
 	end
 	runMod("Core-1", MorganInitCore1)
