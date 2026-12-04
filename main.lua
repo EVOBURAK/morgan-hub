@@ -385,9 +385,12 @@ local function MorganCreateFallbackLib()
 		scrollNotes.BackgroundColor3 = Color3.fromRGB(18, 11, 34)
 		scrollNotes.BackgroundTransparency = 0.25
 		scrollNotes.BorderSizePixel = 0
-		scrollNotes.ScrollBarThickness = 3
+		scrollNotes.ScrollBarThickness = 6
 		scrollNotes.ScrollBarImageColor3 = themeState.Primary
-		scrollNotes.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		scrollNotes.AutomaticCanvasSize = Enum.AutomaticSize.None
+		scrollNotes.ScrollingDirection = Enum.ScrollingDirection.Y
+		scrollNotes.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+		scrollNotes.Active = true
 		scrollNotes.CanvasSize = UDim2.new(0, 0, 0, 0)
 		scrollNotes.ZIndex = 3
 		Instance.new("UICorner", scrollNotes).CornerRadius = UDim.new(0, 10)
@@ -397,9 +400,9 @@ local function MorganCreateFallbackLib()
 		sStroke.Thickness = 1
 		local sPad = Instance.new("UIPadding", scrollNotes)
 		sPad.PaddingTop = UDim.new(0, 10)
-		sPad.PaddingBottom = UDim.new(0, 10)
+		sPad.PaddingBottom = UDim.new(0, 14)
 		sPad.PaddingLeft = UDim.new(0, 12)
-		sPad.PaddingRight = UDim.new(0, 12)
+		sPad.PaddingRight = UDim.new(0, 14)
 
 		local bodyLbl = Instance.new("TextLabel", scrollNotes)
 		bodyLbl.Size = UDim2.new(1, 0, 0, 0)
@@ -410,6 +413,11 @@ local function MorganCreateFallbackLib()
 		bodyLbl.TextYAlignment = Enum.TextYAlignment.Top
 		bodyLbl.TextColor3 = Color3.fromRGB(238, 234, 255)
 		bodyLbl.TextSize = 11
+		bodyLbl:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			pcall(function()
+				scrollNotes.CanvasSize = UDim2.fromOffset(0, math.ceil(bodyLbl.AbsoluteSize.Y) + 32)
+			end)
+		end)
 		bodyLbl.Font = Enum.Font.Gotham
 		bodyLbl.Text = tostring(cfg.notes or "• What's New updated.")
 		bodyLbl.ZIndex = 4
@@ -958,25 +966,61 @@ local function MorganCreateFallbackLib()
 		tabSearchBox.ClearTextOnFocus = false
 		tabSearchBox.ZIndex = 7
 
+		local isTouchDevice = pcall(function() return UserInputService.TouchEnabled end) and UserInputService.TouchEnabled or false
+		local function bindReliableScroll(sf, layout, extraPad, thickness)
+			if not (sf and layout) then return function() end end
+			sf.AutomaticCanvasSize = Enum.AutomaticSize.None
+			sf.ScrollingDirection = Enum.ScrollingDirection.Y
+			sf.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+			sf.ScrollingEnabled = true
+			sf.Active = true
+			sf.ScrollBarThickness = thickness or (isTouchDevice and 7 or 6)
+			sf.ScrollBarImageTransparency = 0.14
+			local padPx = tonumber(extraPad) or 48
+			local function sync()
+				pcall(function()
+					local h = math.ceil(layout.AbsoluteContentSize.Y)
+					sf.CanvasSize = UDim2.fromOffset(0, math.max(0, h + padPx))
+				end)
+			end
+			layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(sync)
+			sf.ChildAdded:Connect(function(ch)
+				if ch:IsA("GuiObject") then
+					pcall(function()
+						ch:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
+					end)
+				end
+				task.defer(sync)
+			end)
+			sf.ChildRemoved:Connect(function() task.defer(sync) end)
+			sf:GetPropertyChangedSignal("Visible"):Connect(function()
+				if sf.Visible then task.defer(sync) end
+			end)
+			task.defer(sync)
+			return sync
+		end
+		lib._BindReliableScroll = bindReliableScroll
+
 		local tabBar = Instance.new("ScrollingFrame", sidebarWrap)
 		tabBar.Name = "TabSidebar"
 		tabBar.Position = UDim2.fromOffset(0, 41)
 		tabBar.Size = UDim2.new(1, 0, 1, -88)
 		tabBar.BackgroundTransparency = 1
 		tabBar.BorderSizePixel = 0
-		tabBar.ScrollBarThickness = 2
+		tabBar.ScrollBarThickness = isTouchDevice and 6 or 5
 		tabBar.ScrollBarImageColor3 = themeState.Primary
-		tabBar.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		tabBar.AutomaticCanvasSize = Enum.AutomaticSize.None
 		tabBar.CanvasSize = UDim2.new(0, 0, 0, 0)
 		tabBar.ZIndex = 5
 		local tabLayout = Instance.new("UIListLayout", tabBar)
 		tabLayout.SortOrder = Enum.SortOrder.LayoutOrder
 		tabLayout.Padding = UDim.new(0, 3)
 		local tabPad = Instance.new("UIPadding", tabBar)
-		tabPad.PaddingTop = UDim.new(0, 3)
-		tabPad.PaddingBottom = UDim.new(0, 6)
+		tabPad.PaddingTop = UDim.new(0, 4)
+		tabPad.PaddingBottom = UDim.new(0, 22)
 		tabPad.PaddingLeft = UDim.new(0, 7)
-		tabPad.PaddingRight = UDim.new(0, 7)
+		tabPad.PaddingRight = UDim.new(0, 10)
+		bindReliableScroll(tabBar, tabLayout, 36, isTouchDevice and 6 or 5)
 
 		-- Player Status Footer Card inside Sidebar
 		local profileFooter = Instance.new("Frame", sidebarWrap)
@@ -1252,13 +1296,14 @@ local function MorganCreateFallbackLib()
 		cmdResults.Size = UDim2.new(1, -24, 1, -116)
 		cmdResults.BackgroundTransparency = 1
 		cmdResults.BorderSizePixel = 0
-		cmdResults.ScrollBarThickness = 3
+		cmdResults.ScrollBarThickness = isTouchDevice and 6 or 5
 		cmdResults.ScrollBarImageColor3 = themeState.Primary
-		cmdResults.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		cmdResults.AutomaticCanvasSize = Enum.AutomaticSize.None
 		cmdResults.CanvasSize = UDim2.new(0, 0, 0, 0)
 		cmdResults.ZIndex = 63
 		local cmdResLayout = Instance.new("UIListLayout", cmdResults)
 		cmdResLayout.Padding = UDim.new(0, 5)
+		bindReliableScroll(cmdResults, cmdResLayout, 28, isTouchDevice and 6 or 5)
 
 		local renderSpotlightResults
 		local function setSpotlightOpen(openState)
@@ -1800,9 +1845,9 @@ local function MorganCreateFallbackLib()
 			page.Position = UDim2.new(0, 0, 0, 0)
 			page.BackgroundTransparency = 1
 			page.BorderSizePixel = 0
-			page.ScrollBarThickness = 3
+			page.ScrollBarThickness = isTouchDevice and 8 or 6
 			page.ScrollBarImageColor3 = themeState.Primary
-			page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+			page.AutomaticCanvasSize = Enum.AutomaticSize.None
 			page.CanvasSize = UDim2.new(0, 0, 0, 0)
 			page.ZIndex = 5
 			page.Visible = (firstTabPage == nil)
@@ -1853,9 +1898,10 @@ local function MorganCreateFallbackLib()
 			pageLayout.Padding = UDim.new(0, 10)
 			local pagePad = Instance.new("UIPadding", page)
 			pagePad.PaddingTop = UDim.new(0, 10)
-			pagePad.PaddingBottom = UDim.new(0, 14)
+			pagePad.PaddingBottom = UDim.new(0, 48)
 			pagePad.PaddingLeft = UDim.new(0, 10)
-			pagePad.PaddingRight = UDim.new(0, 12)
+			pagePad.PaddingRight = UDim.new(0, 16)
+			local syncPageCanvas = bindReliableScroll(page, pageLayout, 96, isTouchDevice and 8 or 6)
 
 			tabBtn.MouseEnter:Connect(function()
 				if activeTabBtnRef ~= tabBtn then
@@ -1905,6 +1951,7 @@ local function MorganCreateFallbackLib()
 				activeTabBtnRef = tabBtn
 				applyBreadcrumbLogo()
 				activeTabBreadcrumb.Position = UDim2.fromOffset(44, 0)
+				task.defer(syncPageCanvas)
 				pcall(function()
 					TweenService:Create(page, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						Position = UDim2.new(0, 0, 0, 0),
@@ -2511,9 +2558,12 @@ local function MorganCreateFallbackFuncs(libRef)
 		drawer.BackgroundColor3 = Color3.fromRGB(16, 10, 30)
 		drawer.BackgroundTransparency = 0.06
 		drawer.BorderSizePixel = 0
-		drawer.ScrollBarThickness = 2
+		drawer.ScrollBarThickness = 5
 		drawer.ScrollBarImageColor3 = getAccent()
-		drawer.AutomaticCanvasSize = Enum.AutomaticSize.Y
+		drawer.AutomaticCanvasSize = Enum.AutomaticSize.None
+		drawer.ScrollingDirection = Enum.ScrollingDirection.Y
+		drawer.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+		drawer.Active = true
 		drawer.CanvasSize = UDim2.new(0, 0, 0, 0)
 		drawer.Visible = false
 		drawer.ZIndex = 7
@@ -2526,9 +2576,14 @@ local function MorganCreateFallbackFuncs(libRef)
 		dLayout.Padding = UDim.new(0, 3)
 		local dPad = Instance.new("UIPadding", drawer)
 		dPad.PaddingTop = UDim.new(0, 4)
-		dPad.PaddingBottom = UDim.new(0, 4)
+		dPad.PaddingBottom = UDim.new(0, 8)
 		dPad.PaddingLeft = UDim.new(0, 4)
-		dPad.PaddingRight = UDim.new(0, 6)
+		dPad.PaddingRight = UDim.new(0, 10)
+		dLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+			pcall(function()
+				drawer.CanvasSize = UDim2.fromOffset(0, math.ceil(dLayout.AbsoluteContentSize.Y) + 16)
+			end)
+		end)
 
 		local isOpen = false
 		local function rebuildOptions()
@@ -4140,12 +4195,13 @@ local function MorganInitCore1(M)
 				while tbl17.__loopTokens[arg2] == nextToken and tbl17.__loops[arg2] and tbl17.__running and not v9.Unloaded do
 					if tbl14[arg2] then
 						fn9()
-					end
-
-					if n3 > 0 then
-						task.wait(n3)
+						if n3 > 0 then
+							task.wait(n3)
+						else
+							task.wait()
+						end
 					else
-						task.wait()
+						task.wait(math.max(n3, 0.18))
 					end
 				end
 
@@ -4364,7 +4420,25 @@ local function MorganInitCore1(M)
 	end
 
 	tbl18.ExecuteTween = function(arg, arg2, arg3)
-		local character = localPlayer.Character
+		if not arg2 then
+			return
+		end
+		local targetCF = arg2
+		if typeof(arg2) == "Vector3" then
+			targetCF = CFrame.new(arg2)
+		elseif typeof(arg2) == "Instance" then
+			if arg2:IsA("BasePart") then
+				targetCF = arg2.CFrame
+			elseif arg2:IsA("Model") then
+				targetCF = arg2:GetPivot()
+			else
+				return
+			end
+		elseif typeof(arg2) ~= "CFrame" then
+			return
+		end
+
+		local character = localPlayer and localPlayer.Character
 		character = character and character:FindFirstChild("HumanoidRootPart")
 		if not character then
 			return
@@ -4383,36 +4457,52 @@ local function MorganInitCore1(M)
 			n3 = 100
 		end
 
-		local position = arg2.Position
+		local position = targetCF.Position
 
 		if (Vector3.new(10213.701, -1733.5026, 9940.189) - position).Magnitude <= 3500 and localPlayer:DistanceFromCharacter(Vector3.new(10213.701, -1733.5026, 9940.189)) > 3500 then
-			if localPlayer:DistanceFromCharacter(Vector3.new(-16267, 25, 1371)) > 5 then
+			if localPlayer:DistanceFromCharacter(Vector3.new(-16267, 25, 1371)) > 10 then
 				tbl20.__activeController:ExecuteTween(CFrame.new(-16267, 25, 1371), n3)
 			else
-				tbl5.ReplicatedStorage.Modules.Net["RF/SubmarineWorkerSpeak"]:InvokeServer("TravelToSubmergedIsland")
+				pcall(function()
+					local mods = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Modules")
+					local net = mods and mods:FindFirstChild("Net")
+					local rf = net and net:FindFirstChild("RF/SubmarineWorkerSpeak")
+					if rf then rf:InvokeServer("TravelToSubmergedIsland") end
+				end)
 			end
 
 			return
 		end
 
 		if localPlayer:GetAttribute("CurrentLocation") == "Submerged Island" and (Vector3.new(10213.701, -1733.5026, 9940.189) - position).Magnitude > 3500 then
-			if localPlayer:DistanceFromCharacter(Vector3.new(11426, -2155, 9730)) > 5 then
+			if localPlayer:DistanceFromCharacter(Vector3.new(11426, -2155, 9730)) > 10 then
 				tbl20.__activeController:ExecuteTween(CFrame.new(11426, -2155, 9730), n3)
 			else
-				tbl5.ReplicatedStorage.Modules.Net:FindFirstChild("RF/SubmarineTransportation"):InvokeServer("InitiateTeleport", "Tiki Outpost")
+				pcall(function()
+					local mods = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Modules")
+					local net = mods and mods:FindFirstChild("Net")
+					local rf = net and net:FindFirstChild("RF/SubmarineTransportation")
+					if rf then rf:InvokeServer("InitiateTeleport", "Tiki Outpost") end
+				end)
 			end
 
 			return
 		end
 
 		if not _G.Teleporting then
-			local v19 = tbl18:FindNearestTeleporter(arg2)
+			local v19 = tbl18:FindNearestTeleporter(targetCF)
 
 			if v19 then
 				_G.Teleporting = true
-				character.AssemblyLinearVelocity = Vector3.zero
-				character.AssemblyAngularVelocity = Vector3.zero
-				tbl5.ReplicatedStorage.Remotes.CommF_:InvokeServer("requestEntrance", v19)
+				pcall(function()
+					character.AssemblyLinearVelocity = Vector3.zero
+					character.AssemblyAngularVelocity = Vector3.zero
+					local rem = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Remotes")
+					local commF = rem and rem:FindFirstChild("CommF_")
+					if commF then
+						commF:InvokeServer("requestEntrance", v19)
+					end
+				end)
 
 				task.delay(1, function()
 					_G.Teleporting = false
@@ -4423,7 +4513,9 @@ local function MorganInitCore1(M)
 		end
 
 		if tbl20.__activeController then
-			tbl20.__activeController:ExecuteTween(arg2, n3)
+			pcall(function()
+				tbl20.__activeController:ExecuteTween(targetCF, n3)
+			end)
 		end
 	end
 
@@ -4615,11 +4707,27 @@ local function MorganInitCore1(M)
 		end)
 	end
 
+	local activeBoatDest = nil
+	local activeBoatTweenEnd = 0
+
+	tbl18.GetBoatHealth = function(arg, boat)
+		if not boat then return nil end
+		local bh = boat:FindFirstChild("Humanoid") or boat:FindFirstChild("Health")
+		if not bh then return nil end
+		if bh:IsA("Humanoid") then
+			return bh.Health
+		end
+		local ok, val = pcall(function() return tonumber(bh.Value) end)
+		return ok and val or nil
+	end
+
 	tbl18.StopBoatTween = function(arg, boat, keepAnchor)
 		if activeBoatTween then
 			pcall(function() activeBoatTween:Cancel() end)
 			activeBoatTween = nil
 		end
+		activeBoatDest = nil
+		activeBoatTweenEnd = 0
 		local targetBoat = boat or activeBoatModel or lastDrivenBoat
 		if not targetBoat then return end
 		local primaryPart = targetBoat.PrimaryPart or targetBoat:FindFirstChild("VehicleSeat") or targetBoat:FindFirstChildWhichIsA("BasePart")
@@ -4711,12 +4819,20 @@ local function MorganInitCore1(M)
 	tbl18.FindActiveSeaBeast = function()
 		local sbFolder = tbl5.Workspace:FindFirstChild("SeaBeasts")
 		if not sbFolder then return nil end
-		local best, bestDist = nil, 9e9
+		local best, bestDist = nil, 4500
 		for _, child in ipairs(sbFolder:GetChildren()) do
 			if child:IsA("Model") then
-				local hrp = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
+				local hrp = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChild("Head") or child:FindFirstChild("Torso") or child:FindFirstChildWhichIsA("BasePart")
+				local hum = child:FindFirstChildOfClass("Humanoid")
 				local hp = child:FindFirstChild("Health")
-				if hrp and (not hp or hp.Value > 0) then
+				local alive = true
+				if hum then
+					alive = hum.Health > 0
+				elseif hp then
+					local okV, vNum = pcall(function() return tonumber(hp.Value) end)
+					alive = (not okV) or (vNum ~= nil and vNum > 0)
+				end
+				if hrp and alive then
 					local d = tbl18:GetDistance(hrp.Position)
 					if d < bestDist then
 						bestDist = d
@@ -4748,9 +4864,45 @@ local function MorganInitCore1(M)
 			return
 		end
 
+		local rawSpeed = tonumber(speedOverride) or tonumber(tbl14["Sea Boat Speed"]) or 215
+		local safeCap = (tbl14["Anti Speed Limit Boat"] ~= false) and 255 or 360
+		local speed = math.clamp(rawSpeed, 90, safeCap)
+
+		local startPos = primaryPart.Position
+		local delta = targetCF.Position - startPos
+		local dist = delta.Magnitude
+		if dist < 12 then
+			tbl18:StopBoatTween(boat, false)
+			return
+		end
+
+		-- Step horizon prevents uncancelled slingshots & avoids anti-speed-limit rubberbanding
+		local maxStep = (tbl14["Anti Speed Limit Boat"] ~= false) and 550 or 950
+		local destPos = targetCF.Position
+		if dist > maxStep then
+			destPos = startPos + delta.Unit * maxStep
+		end
+		local mapFolder = tbl5.Workspace:FindFirstChild("Map")
+		local waterPlane = mapFolder and mapFolder:FindFirstChild("WaterBase-Plane")
+		local waterY = (waterPlane and waterPlane.Position.Y) or 0
+		local clampedY = math.clamp(destPos.Y, waterY + 2, waterY + 32)
+		local finalDest = Vector3.new(destPos.X, clampedY, destPos.Z)
+		local stepDist = (finalDest - startPos).Magnitude
+		if stepDist < 8 then return end
+
+		-- Let active boat tween glide smoothly instead of cancelling & zeroing velocity every 0.08s
+		if activeBoatTween and activeBoatModel == boat and activeBoatDest and tick() < (activeBoatTweenEnd - 0.14) then
+			local remainToActive = (activeBoatDest - startPos).Magnitude
+			if remainToActive > 35 and (activeBoatDest - finalDest).Magnitude < 180 then
+				return
+			end
+		end
+
 		activeBoatModel = boat
 		lastDrivenBoat = boat
-		tbl18:UnanchorBoat(boat)
+		if boatAnchoredFlag or primaryPart.Anchored then
+			tbl18:UnanchorBoat(boat)
+		end
 
 		local bv = primaryPart:FindFirstChild("DragonClan_Boat_BodyVelocity")
 		if not bv then
@@ -4763,45 +4915,30 @@ local function MorganInitCore1(M)
 			bv.Velocity = Vector3.zero
 		end
 
-		local rawSpeed = tonumber(speedOverride) or tonumber(tbl14["Sea Boat Speed"]) or 215
-		local safeCap = (tbl14["Anti Speed Limit Boat"] ~= false) and 255 or 360
-		local speed = math.clamp(rawSpeed, 90, safeCap)
-
-		local startPos = primaryPart.Position
-		local delta = targetCF.Position - startPos
-		local dist = delta.Magnitude
-		if dist < 8 then
-			tbl18:StopBoatTween(boat, false)
-			return
-		end
-
-		-- Step horizon (max 750 studs per hop) prevents uncancelled -50,000 slingshots & avoids anti-speed-limit rubberbanding
-		local maxStep = (tbl14["Anti Speed Limit Boat"] ~= false) and 550 or 950
-		local destPos = targetCF.Position
-		if dist > maxStep then
-			destPos = startPos + delta.Unit * maxStep
-		end
-		local mapFolder = tbl5.Workspace:FindFirstChild("Map")
-		local waterPlane = mapFolder and mapFolder:FindFirstChild("WaterBase-Plane")
-		local waterY = (waterPlane and waterPlane.Position.Y) or 0
-		local clampedY = math.clamp(destPos.Y, waterY + 2, waterY + 32)
-		local finalDest = Vector3.new(destPos.X, clampedY, destPos.Z)
-		local stepDist = (finalDest - startPos).Magnitude
-		if stepDist < 4 then return end
-		local stepCF = CFrame.lookAt(finalDest, Vector3.new(targetCF.Position.X, clampedY, targetCF.Position.Z))
+		local lookTarget = Vector3.new(targetCF.Position.X, clampedY, targetCF.Position.Z)
+		local stepCF = ((lookTarget - finalDest).Magnitude > 1) and CFrame.lookAt(finalDest, lookTarget) or CFrame.new(finalDest)
 
 		if activeBoatTween then
 			pcall(function() activeBoatTween:Cancel() end)
 			activeBoatTween = nil
 		end
-		local duration = math.max(0.18, stepDist / math.max(80, speed))
+		local duration = math.max(0.25, stepDist / math.max(80, speed))
 		local tween = tbl5.TweenService:Create(
 			primaryPart,
 			TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out),
 			{ CFrame = stepCF }
 		)
 		activeBoatTween = tween
+		activeBoatDest = finalDest
+		activeBoatTweenEnd = tick() + duration
 		pcall(function()
+			tween.Completed:Connect(function()
+				if activeBoatTween == tween then
+					activeBoatTween = nil
+					activeBoatDest = nil
+					activeBoatTweenEnd = 0
+				end
+			end)
 			tween:Play()
 		end)
 	end
@@ -5536,6 +5673,11 @@ local function MorganInitCore2(M)
 	tbl18.FireRemote = function(...)
 		local args = { ... }
 		local ok, res = pcall(function()
+			if not tbl6.CommF_ then
+				local rem = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Remotes")
+				tbl6.CommF_ = rem and rem:FindFirstChild("CommF_")
+			end
+			if not tbl6.CommF_ then return nil end
 			return tbl6.CommF_:InvokeServer(select(2, table.unpack(args)))
 		end)
 		if ok then
@@ -5545,27 +5687,45 @@ local function MorganInitCore2(M)
 	end
 
 	tbl18.IsEntityAlive = function(arg, arg2)
-		local humanoid = arg2:FindFirstChild("Humanoid")
-		return humanoid and humanoid.Health > 0
+		if not arg2 or typeof(arg2) ~= "Instance" or not arg2.Parent then
+			return false
+		end
+		local humanoid = arg2:FindFirstChildOfClass("Humanoid") or arg2:FindFirstChild("Humanoid")
+		if humanoid and humanoid:IsA("Humanoid") then
+			return humanoid.Health > 0
+		end
+		local hp = arg2:FindFirstChild("Health")
+		if hp and hp:IsA("ValueBase") then
+			local v = tonumber(hp.Value)
+			return v ~= nil and v > 0
+		end
+		return false
 	end
 
 	tbl18.GetDistance = function(arg, arg2)
-		local character = localPlayer.Character
-		if not character or not character.PrimaryPart then
+		local character = localPlayer and localPlayer.Character
+		local root = character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
+		if not root or not arg2 then
 			return math.huge
 		end
 		local position
-
 		if typeof(arg2) == "CFrame" then
 			position = arg2.Position
-		else
-			if typeof(arg2) ~= "Vector3" then
+		elseif typeof(arg2) == "Vector3" then
+			position = arg2
+		elseif typeof(arg2) == "Instance" then
+			if arg2:IsA("BasePart") then
+				position = arg2.Position
+			elseif arg2:IsA("Model") then
+				position = arg2:GetPivot().Position
+			else
 				return math.huge
 			end
-			position = arg2
+		else
+			return math.huge
 		end
 
-		return (character.PrimaryPart.Position - position).Magnitude
+		return (root.Position - position).Magnitude
 	end
 
 	tbl18.ActivateHaki = function()
@@ -5776,14 +5936,20 @@ local function MorganInitCore2(M)
 
 	tbl18.SendKeyPress = function(arg, arg2, arg3)
 		local n3 = arg3 or 0
-		if not tbl5.VirtualInputManager then return end
-		pcall(function()
-			tbl5.VirtualInputManager:SendKeyEvent(true, arg2, false, game)
-			if n3 > 0 then
-				task.wait(n3)
-			end
-			tbl5.VirtualInputManager:SendKeyEvent(false, arg2, false, game)
-		end)
+		local keyItem = arg2
+		if type(arg2) == "string" then
+			local upper = string.upper(arg2)
+			keyItem = Enum.KeyCode[upper] or arg2
+		end
+		if tbl5.VirtualInputManager then
+			pcall(function()
+				tbl5.VirtualInputManager:SendKeyEvent(true, keyItem, false, game)
+				if n3 > 0 then
+					task.wait(n3)
+				end
+				tbl5.VirtualInputManager:SendKeyEvent(false, keyItem, false, game)
+			end)
+		end
 	end
 
 	local tbl22 = {
@@ -6034,8 +6200,21 @@ local function MorganInitCore2(M)
 
 				scanFolder(tbl6.Enemies)
 				scanFolder(tbl5.Workspace and tbl5.Workspace:FindFirstChild("SeaBeasts"))
-				if not bestTargetPart then
-					scanFolder(tbl6.Characters)
+				local pvpM1Allowed = tbl14["PvP Auto M1"] and (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"] or tbl14["Auto Kill Player After Trial"])
+				if not bestTargetPart and pvpM1Allowed and tbl6.Characters then
+					for _, plrChar in ipairs(tbl6.Characters:GetChildren()) do
+						if plrChar ~= character and isTargetAlive(plrChar) and not (tbl18.IsInSafeZone and tbl18:IsInSafeZone(plrChar)) then
+							local tp = plrChar:FindFirstChild("HumanoidRootPart") or plrChar.PrimaryPart or plrChar:FindFirstChild("Head")
+							if tp then
+								local dSq = (tp.Position - position).Magnitude ^ 2
+								if dSq < bestDistSq then
+									bestDistSq = dSq
+									bestTargetPart = tp
+									bestTargetModel = plrChar
+								end
+							end
+						end
+					end
 				end
 
 				if not bestTargetPart then
@@ -6088,29 +6267,7 @@ local function MorganInitCore2(M)
 					end)
 				end
 
-				pcall(function()
-					local cam = workspace.CurrentCamera
-					local sx, sy = 0, 0
-					if cam then
-						local vp = cam.ViewportSize
-						local sp, onScreen = cam:WorldToViewportPoint(aimPos)
-						if onScreen then
-							sx, sy = math.floor(sp.X), math.floor(sp.Y)
-						else
-							sx, sy = math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
-						end
-					end
-					if tbl5.VirtualInputManager and not string.find(tostring(fruitTag), "eagle", 1, true) then
-						tbl5.VirtualInputManager:SendMouseButtonEvent(sx, sy, 0, true, game, 1)
-						tbl5.VirtualInputManager:SendMouseButtonEvent(sx, sy, 0, false, game, 1)
-					elseif cam then
-						local vu = game:GetService("VirtualUser")
-						if vu then
-							vu:Button1Down(Vector2.new(sx, sy), cam.CFrame)
-							vu:Button1Up(Vector2.new(sx, sy), cam.CFrame)
-						end
-					end
-				end)
+				-- Note: Physical screen-space cursor clicking removed so mouse never hijacks onto players or UI buttons.
 			end)
 
 			if not ok3 then
@@ -6149,15 +6306,23 @@ local function MorganInitCore2(M)
 		end
 		local maxDist = arg2 or 95
 
-		for _, v19 in ipairs({ workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("Characters"), workspace:FindFirstChild("SeaBeasts") }) do
+		local foldersToScan = { workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("SeaBeasts") }
+		local allowPlayerHits = tbl14["PvP Auto M1"] and (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"] or tbl14["Auto Kill Player After Trial"])
+		if allowPlayerHits then
+			table.insert(foldersToScan, workspace:FindFirstChild("Characters"))
+		end
+
+		for _, v19 in ipairs(foldersToScan) do
 			if v19 then
+				local isCharFolder = (v19.Name == "Characters")
 				for _, child in ipairs(v19:GetChildren()) do
 					local humanoid = child:FindFirstChildOfClass("Humanoid")
 					local sbHp = child:FindFirstChild("Health")
 					local alive = (humanoid and humanoid.Health > 0) or (sbHp and tonumber(sbHp.Value) and tonumber(sbHp.Value) > 0)
 					local humanoidRootPart2 = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+					local safeBlocked = isCharFolder and tbl18.IsInSafeZone and tbl18:IsInSafeZone(child)
 
-					if child ~= character and alive and humanoidRootPart2 and (humanoidRootPart2.Position - humanoidRootPart.Position).Magnitude <= maxDist then
+					if child ~= character and alive and not safeBlocked and humanoidRootPart2 and (humanoidRootPart2.Position - humanoidRootPart.Position).Magnitude <= maxDist then
 						local insert = table.insert
 						local tbl25 = {}
 						local head = child:FindFirstChild("Head") or humanoidRootPart2
@@ -6250,7 +6415,11 @@ local function MorganInitCore2(M)
 			local targetPart = customTargetPart
 			if not (targetPart and targetPart.Parent) then
 				local bestDist = 650
-				for _, folder in ipairs({ tbl6.Enemies, tbl6.Characters }) do
+				local gunFolders = { tbl6.Enemies, tbl5.Workspace and tbl5.Workspace:FindFirstChild("SeaBeasts") }
+				if tbl14["PvP Auto Shot"] or tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"] or tbl14["Auto Kill Player After Trial"] then
+					table.insert(gunFolders, tbl6.Characters)
+				end
+				for _, folder in ipairs(gunFolders) do
 					if folder then
 						for _, child in ipairs(folder:GetChildren()) do
 							if child ~= character then
@@ -6735,17 +6904,20 @@ local function MorganInitCore2(M)
 			sethiddenproperty(localPlayer, "MaxSimulationRadius", math.huge)
 		end)
 
-		local children = tbl6.Enemies:GetChildren()
+		local enemiesFolder = tbl6.Enemies or (tbl5.Workspace and tbl5.Workspace:FindFirstChild("Enemies"))
+		if not enemiesFolder then return end
+		local children = enemiesFolder:GetChildren()
+		local targetBaseName = tostring(arg2.Name):match("^(.-)%s*%[") or arg2.Name
 
 		for i = 1, #children do
 			local v19 = children[i]
+			local vBaseName = v19 and (tostring(v19.Name):match("^(.-)%s*%[") or v19.Name)
 
-			if v19 and v19.Name == arg2.Name and not table.find({ "Shark", "Piranha", "Terrorshark" }, v19.Name) then
+			if v19 and (v19.Name == arg2.Name or vBaseName == targetBaseName) and not table.find({ "Shark", "Piranha", "Terrorshark" }, vBaseName) then
 				local humanoid = v19:FindFirstChildOfClass("Humanoid")
 				local humanoidRootPart = v19:FindFirstChild("HumanoidRootPart")
-				local characterReady = v19:FindFirstChild("CharacterReady")
 
-				if humanoid and humanoidRootPart and characterReady and humanoid.Health > 0 and humanoidRootPart:IsDescendantOf(tbl5.Workspace) then
+				if humanoid and humanoidRootPart and humanoid.Health > 0 and humanoidRootPart:IsDescendantOf(tbl5.Workspace) then
 					local n5 = humanoidRootPart.Position.X - position.X
 					local n6 = humanoidRootPart.Position.Y - position.Y
 					local n7 = humanoidRootPart.Position.Z - position.Z
@@ -6858,10 +7030,22 @@ local function MorganInitCore2(M)
 	updateES = function()
 		pcall(function()
 			local folder = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder")
-			if not folder then return end
-			for _, child in pairs(folder:GetChildren()) do
-				if child:IsA("Part") and child:GetAttribute("Active") then
-					tbl24[child.Name] = child:GetPivot()
+			if folder then
+				for _, child in ipairs(folder:GetChildren()) do
+					if child:IsA("BasePart") then
+						if child:GetAttribute("Active") or not tbl24[child.Name] then
+							tbl24[child.Name] = child:GetPivot()
+						end
+					end
+				end
+			end
+			local wo = tbl5.Workspace and tbl5.Workspace:FindFirstChild("_WorldOrigin")
+			local es = wo and wo:FindFirstChild("EnemySpawns")
+			if es then
+				for _, child in ipairs(es:GetChildren()) do
+					if child:IsA("BasePart") and not tbl24[child.Name] then
+						tbl24[child.Name] = child:GetPivot()
+					end
 				end
 			end
 		end)
@@ -6941,9 +7125,15 @@ local function MorganInitCore2(M)
 	end
 
 	tbl18.EngageEnemy = function(arg, arg2)
+		local function matchesMobName(rawName)
+			if table.find(arg2, rawName) then return true end
+			local stripped = tostring(rawName):match("^(.-)%s*%[")
+			if stripped and table.find(arg2, stripped) then return true end
+			return false
+		end
 		for _, child in pairs(tbl6.Enemies:GetChildren()) do
-			if child and table.find(arg2, child.Name) then
-				local primaryPart = child.PrimaryPart
+			if child and matchesMobName(child.Name) then
+				local primaryPart = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
 				local cFrame = primaryPart and primaryPart.CFrame
 
 				if primaryPart and tbl18:IsEntityAlive(child) then
@@ -6971,8 +7161,11 @@ local function MorganInitCore2(M)
 		end
 
 		for _, child in pairs(tbl5.ReplicatedStorage:GetChildren()) do
-			if table.find(arg2, child.Name) and child and child.PrimaryPart then
-				tbl18:ExecuteTween(CFrame.new(child.PrimaryPart.CFrame.Position + Vector3.new(0, tbl14["Farm Distance"], 10)))
+			if child and matchesMobName(child.Name) then
+				local rp = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
+				if rp then
+					tbl18:ExecuteTween(CFrame.new(rp.CFrame.Position + Vector3.new(0, tonumber(tbl14["Farm Distance"]) or 20, 10)))
+				end
 			end
 		end
 	end
@@ -7119,21 +7312,56 @@ local function MorganInitCore2(M)
 	local n3 = 1
 
 	tbl18.NavigateToSpawn = function(arg, arg2)
+		if not arg2 then return false end
+		local list = (type(arg2) == "table") and arg2 or { tostring(arg2) }
 		n3 = n3 or 1
 		local tbl27 = {}
 
-		for i = 1, #arg2 do
-			tbl27[arg2[i]:gsub("Lv%.", ""):gsub("[%[%] %d]", ""):gsub("%s+", "")] = true
+		local function normName(s)
+			return tostring(s or ""):gsub("Lv%.", ""):gsub("[%[%] %d]", ""):gsub("%s+", ""):lower()
+		end
+
+		for i = 1, #list do
+			tbl27[normName(list[i])] = true
 		end
 
 		local tbl28 = {}
-		local fortBuilderReplicatedSpawnPositi = game:GetService("ReplicatedStorage"):FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder")
-
-		if fortBuilderReplicatedSpawnPositi then
-			for _, child in ipairs(fortBuilderReplicatedSpawnPositi:GetChildren()) do
-				if child:IsA("Part") and child:GetAttribute("Active") then
-					if tbl27[child.Name:gsub("Lv%.", ""):gsub("[%[%] %d]", ""):gsub("%s+", "")] then
+		local fallbackSpawns = {}
+		local fortFolder = game:GetService("ReplicatedStorage"):FindFirstChild("FortBuilderReplicatedSpawnPositionsFolder")
+		if fortFolder then
+			for _, child in ipairs(fortFolder:GetChildren()) do
+				if child:IsA("BasePart") and tbl27[normName(child.Name)] then
+					if child:GetAttribute("Active") then
 						table.insert(tbl28, child:GetPivot())
+					else
+						table.insert(fallbackSpawns, child:GetPivot())
+					end
+				end
+			end
+		end
+
+		if #tbl28 == 0 and #fallbackSpawns > 0 then
+			tbl28 = fallbackSpawns
+		end
+
+		if #tbl28 == 0 then
+			local wo = tbl5.Workspace and tbl5.Workspace:FindFirstChild("_WorldOrigin")
+			local es = wo and wo:FindFirstChild("EnemySpawns")
+			if es then
+				for _, child in ipairs(es:GetChildren()) do
+					if child:IsA("BasePart") and tbl27[normName(child.Name)] then
+						table.insert(tbl28, child:GetPivot())
+					end
+				end
+			end
+		end
+
+		if #tbl28 == 0 and tbl5.ReplicatedStorage then
+			for _, child in ipairs(tbl5.ReplicatedStorage:GetChildren()) do
+				if child:IsA("Model") and tbl27[normName(child.Name)] then
+					local rp = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart
+					if rp then
+						table.insert(tbl28, rp.CFrame)
 					end
 				end
 			end
@@ -7166,27 +7394,31 @@ local function MorganInitCore2(M)
 	end
 
 	tbl18.IsSkillAvailable = function(arg, arg2)
-		local tool = localPlayer.Character:FindFirstChildOfClass("Tool")
-		if not tool then
-			return false
-		end
-		local v19 = playerGui.Main.Skills[tool.Name]
-		if not v19 then
-			return false
-		end
-		local v20 = next
-		local children, v21 = v19:GetChildren()
-
-		for _, v22 in v20, children, v21 do
-			if v22 and v22:IsA("Frame") and v22.Name == arg2 then
-				local title = v22:FindFirstChild("Title")
-				if title and title.TextColor3 == Color3.fromRGB(255, 255, 255) then
-					return true
+		local okRes, ready = pcall(function()
+			local char = localPlayer and localPlayer.Character
+			local tool = char and char:FindFirstChildOfClass("Tool")
+			if not tool then return false end
+			local main = playerGui and playerGui:FindFirstChild("Main")
+			local skills = main and main:FindFirstChild("Skills")
+			local toolFolder = skills and skills:FindFirstChild(tool.Name)
+			if not toolFolder then return true end
+			local skillFrame = toolFolder:FindFirstChild(tostring(arg2))
+			if not skillFrame then return true end
+			local cd = skillFrame:FindFirstChild("Cooldown")
+			if cd and cd:IsA("GuiObject") and cd.Visible and cd.Size.X.Scale > 0.04 then
+				return false
+			end
+			local title = skillFrame:FindFirstChild("Title")
+			if title and title:IsA("TextLabel") then
+				local c = title.TextColor3
+				if c.R < 0.75 and c.G < 0.75 and c.B < 0.75 then
+					return false
 				end
 			end
-		end
-
-		return false
+			return true
+		end)
+		if okRes then return ready end
+		return true
 	end
 
 	tbl18.InteractWithPrompt = function(arg, arg2, maxActivationDistance)
@@ -7374,8 +7606,8 @@ local function MorganInitCore2(M)
 
 		local function isBoatAlive(b)
 			if not (b and b.Parent and b:IsA("Model")) then return false end
-			local humanoid = b:FindFirstChild("Humanoid") or b:FindFirstChild("Health")
-			if humanoid and (tonumber(humanoid.Value) or 1) <= 0 then return false end
+			local hp = tbl18:GetBoatHealth(b)
+			if hp ~= nil and hp <= 0 then return false end
 			return (b.PrimaryPart ~= nil) or (b:FindFirstChild("VehicleSeat") ~= nil) or (b:FindFirstChildWhichIsA("BasePart") ~= nil)
 		end
 
@@ -7595,24 +7827,55 @@ local function MorganInitCore2(M)
 	end
 
 	tbl18.IsInSafeZone = function(arg, arg2)
-		if not arg2 then
-			return false
+		if not arg2 or not arg2.Parent then
+			return true
+		end
+		if arg2:FindFirstChildOfClass("ForceField") then
+			return true
 		end
 		local humanoidRootPart = arg2:FindFirstChild("HumanoidRootPart")
 		local humanoid = arg2:FindFirstChildOfClass("Humanoid")
-		if not humanoidRootPart or not humanoid then
-			return false
+		if not humanoidRootPart or not humanoid or humanoid.Health <= 0 then
+			return true
 		end
 
-		for _, child in pairs(tbl6.WorldOrigin.SafeZones:GetChildren()) do
-			if child:IsA("BasePart") then
-				if (child.Position - humanoidRootPart.Position).Magnitude <= 400 and humanoid.Health / humanoid.MaxHealth >= 0.9 then
-					return true
+		local wo = tbl6 and tbl6.WorldOrigin
+		local safeZones = wo and wo:FindFirstChild("SafeZones")
+		if safeZones then
+			for _, child in ipairs(safeZones:GetChildren()) do
+				if child:IsA("BasePart") then
+					local radius = math.max(185, math.max(child.Size.X, child.Size.Z) * 0.6)
+					if (child.Position - humanoidRootPart.Position).Magnitude <= radius and humanoid.Health / math.max(humanoid.MaxHealth, 1) >= 0.92 then
+						return true
+					end
 				end
 			end
 		end
 
 		return false
+	end
+
+	local lastEnablePvpTick = 0
+	tbl18.EnsurePvPEnabled = function()
+		if tick() - lastEnablePvpTick < 1.6 then
+			return
+		end
+		local needsEnable = false
+		pcall(function()
+			local main = playerGui and playerGui:FindFirstChild("Main")
+			local pvpDisabled = main and main:FindFirstChild("PvpDisabled")
+			if pvpDisabled and pvpDisabled.Visible then
+				needsEnable = true
+			end
+		end)
+		if needsEnable then
+			lastEnablePvpTick = tick()
+			pcall(function()
+				if tbl6 and tbl6.CommF_ then
+					tbl6.CommF_:InvokeServer("EnablePvp")
+				end
+			end)
+		end
 	end
 
 	tbl18.CheckRecentDeath = function()
@@ -7840,9 +8103,9 @@ local function MorganInitCore2(M)
 				tbl18:TouchChestInstance(chestObj, hrp)
 				if magnitude <= 5 and tbl5.VirtualInputManager then
 					pcall(function()
-						tbl5.VirtualInputManager:SendKeyEvent(true, "W", false, game)
-						task.wait()
-						tbl5.VirtualInputManager:SendKeyEvent(false, "W", false, game)
+						tbl5.VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.W, false, game)
+						task.wait(0.03)
+						tbl5.VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.W, false, game)
 					end)
 				end
 			end
@@ -8235,7 +8498,6 @@ local function MorganInitCore2(M)
 	local tbl31 = nil
 	local vector = Vector3.zero
 	local n4 = 0
-	local n5 = 0.1
 
 	local function fn14()
 		local tbl32 = {
@@ -8244,12 +8506,26 @@ local function MorganInitCore2(M)
 			"Auto Attack Leviathan",
 			"Auto Attack Leviathan Segment",
 			"Auto Attack Leviathan Tail",
+			"PvP Aimbot",
+			"PvP Camera Lock",
+			"PvP Auto Shot",
+			"Auto Farm Bounty",
+			"Auto Kill Target Player",
+			"Auto Combo Macro",
+			"Auto Dragon Storm",
+			"Fast Dragon Storm Attack",
+			"Inf Dragon Storm Attack",
+			"PvP Velocity Orbit",
 		}
 
 		for i = 1, #tbl32 do
 			if tbl14[tbl32[i]] then
 				return true
 			end
+		end
+
+		if tbl31 ~= nil and (tick() - n4) < 1.2 then
+			return true
 		end
 
 		return false
@@ -8259,42 +8535,81 @@ local function MorganInitCore2(M)
 		if not tbl31 then
 			return Vector3.zero
 		end
-		local now2 = tick()
-
-		if n5 < now2 - n4 then
-			vector = tbl31[1] and tbl31[1].Position or tbl31[2] or Vector3.zero
-			n4 = now2
+		local part = tbl31[1]
+		if typeof(part) == "Instance" and part:IsA("BasePart") and part.Parent then
+			local vel = Vector3.zero
+			pcall(function() vel = part.AssemblyLinearVelocity end)
+			vector = part.Position + (vel * 0.115)
+			return vector
 		end
+		return tbl31[2] or vector or Vector3.zero
+	end
 
-		return vector
+	tbl18.GetActiveQuestTitle = function()
+		local ok, title = pcall(function()
+			local lpGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+			if not lpGui then return "" end
+			local main = lpGui:FindFirstChild("Main")
+			local q = main and main:FindFirstChild("Quest")
+			if q and q.Visible then
+				local cont = q:FindFirstChild("Container")
+				local qt = cont and cont:FindFirstChild("QuestTitle")
+				local lbl = qt and qt:FindFirstChild("Title")
+				if lbl and lbl:IsA("TextLabel") then
+					return tostring(lbl.Text or "")
+				end
+			end
+			return ""
+		end)
+		return (ok and title) or ""
 	end
 
 	tbl18.isQuestOn = function()
 		local lpGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
-		local tqf = lpGui and lpGui:FindFirstChild("TrackedQuestFrame")
-		return (tqf and tqf:FindFirstChild("Frame") and tqf.Frame.Visible) or false
+		if not lpGui then return false end
+		local main = lpGui:FindFirstChild("Main")
+		local mainQuest = main and main:FindFirstChild("Quest")
+		if mainQuest and mainQuest.Visible then
+			return true
+		end
+		local tqf = lpGui:FindFirstChild("TrackedQuestFrame")
+		if tqf and tqf:FindFirstChild("Frame") and tqf.Frame.Visible then
+			return true
+		end
+		return false
 	end
 
-	SetAim = function(target)
+	SetAim = function(target, overridePos)
 		if not target then
 			tbl31 = nil
 			vector = Vector3.zero
 			return
 		end
 
-		local targetPos = target.Position
+		local targetPart = (typeof(target) == "Instance" and target:IsA("BasePart")) and target or nil
+		local targetPos = overridePos
+		if not targetPos then
+			if targetPart then
+				local vel = Vector3.zero
+				pcall(function() vel = targetPart.AssemblyLinearVelocity end)
+				targetPos = targetPart.Position + vel * 0.115
+			else
+				targetPos = target.Position
+			end
+		end
+
 		pcall(function()
-			local mouseMod = tbl5.ReplicatedStorage:FindFirstChild("Mouse")
+			local mouseMod = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Mouse")
 			if mouseMod then
 				local Mouse = require(mouseMod)
 				if Mouse then
 					Mouse.Hit = CFrame.new(targetPos)
-					Mouse.Target = (typeof(target) == "Instance") and target or nil
+					Mouse.Target = targetPart
 				end
 			end
 		end)
 
-		tbl31 = { target, targetPos }
+		tbl31 = { targetPart or target, targetPos }
 		vector = targetPos
 		n4 = tick()
 	end
@@ -8370,38 +8685,44 @@ local function MorganInitCore2(M)
 				local v22 = table.pack(...)
 				local str3 = getnamecallmethod():lower()
 
-				if tostring(arg) == "RemoteEvent" then
+				if typeof(arg) == "Instance" and arg:IsA("RemoteEvent") then
 					if str3 == "fireserver" and typeof(arg2) == "Vector3" then
-						if fn16() then
-							local v23 = fn15()
-							if v23 ~= Vector3.zero then
-								return namecall(arg, v23, arg3, ...)
+						local rName = tostring(arg.Name or "")
+						if rName == "RemoteEvent" or string.find(rName, "Skill", 1, true) or string.find(rName, "Shoot", 1, true) then
+							if fn16() then
+								local v23 = fn15()
+								if v23 ~= Vector3.zero then
+									return namecall(arg, v23, arg3, ...)
+								end
 							end
 						end
-					end
-
-					if str3 == "invokeserver" then
+					elseif str3 == "fireserver" and typeof(arg2) == "string" and typeof(arg3) == "Vector3" then
 						local tbl32 = { "Z", "X", "C", "V", "F" }
-						local flag = false
-
 						for i = 1, #tbl32 do
 							if tbl32[i] == arg2 then
-								flag = true
-								break
-							end
-						end
-
-						if flag and typeof(arg3) == "Vector3" then
-							if not select(1, ...) then
 								if fn16() then
 									local v23 = fn15()
 									if v23 ~= Vector3.zero then
-										return namecall(arg, v23, arg3, table.unpack(v22, 1, v22.n))
+										return namecall(arg, arg2, v23, ...)
 									end
 								end
+								break
 							end
-
-							return namecall(arg, arg2, arg3, table.unpack(v22, 1, v22.n))
+						end
+					end
+				elseif typeof(arg) == "Instance" and arg:IsA("RemoteFunction") and str3 == "invokeserver" then
+					local tbl32 = { "Z", "X", "C", "V", "F" }
+					local flag = false
+					for i = 1, #tbl32 do
+						if tbl32[i] == arg2 then
+							flag = true
+							break
+						end
+					end
+					if flag and typeof(arg3) == "Vector3" and fn16() then
+						local v23 = fn15()
+						if v23 ~= Vector3.zero then
+							return namecall(arg, arg2, v23, table.unpack(v22, 1, v22.n))
 						end
 					end
 				end
@@ -8603,18 +8924,132 @@ local function MorganMod_CombatHome(M)
 			tbl18:FireRemote("Ken", true)
 		end, 1.2)
 
+		local lastTransformAttemptTick = 0
+
+		tbl18.IsFruitTransformed = function(arg, char)
+			if not char then return false end
+			for _, tagName in ipairs({
+				"Transformed", "KitsuneTransformed", "DragonTransformed", "YetiTransformed",
+				"GasTransformed", "LeopardTransformed", "TigerTransformed", "BuddhaTransformed",
+				"VenomTransformed", "MammothTransformed", "TRexTransformed", "PhoenixTransformed",
+				"HasTransformed", "Transform"
+			}) do
+				if char:FindFirstChild(tagName) or char:GetAttribute(tagName) == true then
+					return true
+				end
+			end
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			local bhs = hum and hum:FindFirstChild("BodyHeightScale")
+			if bhs and bhs:IsA("NumberValue") and bhs.Value >= 1.85 then
+				return true
+			end
+			return false
+		end
+
+		tbl18.IsTransformMeterFull = function(arg, char)
+			local foundAnyMeter = false
+			-- 1) Check real fruit transformation meters (NEVER Energy stamina!)
+			local meterNames = { "FuryMeter", "TailsMeter", "GasMeter", "TransformMeter", "RageMeter", "BloodMeter", "BeastMeter", "Meter" }
+			for _, container in ipairs({ char, localPlayer }) do
+				if container then
+					for _, mName in ipairs(meterNames) do
+						local mObj = container:FindFirstChild(mName)
+						if mObj and mObj:IsA("ValueBase") then
+							local val = tonumber(mObj.Value)
+							if val ~= nil then
+								foundAnyMeter = true
+								local maxObj = mObj:FindFirstChild("MaxValue") or container:FindFirstChild("Max" .. mName)
+								local maxVal = (maxObj and maxObj:IsA("ValueBase") and tonumber(maxObj.Value)) or 100
+								if maxVal <= 0 then maxVal = 100 end
+								return (val >= maxVal - 0.5), true
+							end
+						end
+					end
+				end
+			end
+			-- 2) Check PlayerGui transformation bar fill (Scale >= 0.99 = full!)
+			local pg = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+			local mainGui = pg and pg:FindFirstChild("Main")
+			if mainGui then
+				for _, guiName in ipairs({ "TransformationHUD", "FuryMeter", "Meter", "TailsMeter", "GasMeter" }) do
+					local hud = mainGui:FindFirstChild(guiName)
+					if hud and hud.Visible ~= false then
+						local bar = hud:FindFirstChild("Bar", true) or hud:FindFirstChild("Fill", true) or hud:FindFirstChild("Progress", true)
+						if bar and bar:IsA("GuiObject") then
+							foundAnyMeter = true
+							return (bar.Size.X.Scale >= 0.985 or bar.Size.Y.Scale >= 0.985), true
+						end
+					end
+				end
+			end
+			return false, foundAnyMeter
+		end
+
 		tbl18:CreateLoop("Auto Fruit Transformation", function()
 			local char = localPlayer.Character
 			if not char then return end
-			local transformed = char:FindFirstChild("Transformed") or char:GetAttribute("Transformed") == true or char:FindFirstChild("KitsuneTransformed") or char:FindFirstChild("DragonTransformed")
-			if not transformed then
-				tbl18:EquipToolByTip("Blox Fruit")
-				local fury = char:FindFirstChild("FuryMeter") or char:FindFirstChild("Energy")
-				if not fury or not fury:IsA("ValueBase") or tonumber(fury.Value) and fury.Value >= 50 then
-					tbl18:SendKeyPress("V", 0.08)
+			local hum = char:FindFirstChildOfClass("Humanoid")
+			if not hum or hum.Health <= 0 then return end
+			if tbl18:IsFruitTransformed(char) then return end
+
+			local isFull, hasMeter = tbl18:IsTransformMeterFull(char)
+			if hasMeter then
+				if not isFull then
+					return -- Wait until meter is 100% full; NEVER yank user's equipped tool!
+				end
+				if tick() - lastTransformAttemptTick < 4.0 then
+					return
+				end
+			else
+				-- Non-meter fruits (e.g. Buddha, Venom, Leopard): only trigger when V is off cooldown + 12s guard
+				if tick() - lastTransformAttemptTick < 12.0 then
+					return
 				end
 			end
-		end, 1.0)
+
+			local bp = localPlayer:FindFirstChild("Backpack")
+			local prevTool = char:FindFirstChildOfClass("Tool")
+			local fruitTool = (prevTool and prevTool.ToolTip == "Blox Fruit") and prevTool or nil
+			if not fruitTool and bp then
+				for _, t in ipairs(bp:GetChildren()) do
+					if t:IsA("Tool") and t.ToolTip == "Blox Fruit" then
+						fruitTool = t
+						break
+					end
+				end
+			end
+			if not fruitTool then return end
+
+			-- If no meter, check V skill cooldown before swapping tools
+			if not hasMeter then
+				local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
+				local skills = pg and pg:FindFirstChild("Main") and pg.Main:FindFirstChild("Skills")
+				local fGui = skills and skills:FindFirstChild(fruitTool.Name)
+				local vSlot = fGui and fGui:FindFirstChild("V")
+				if vSlot then
+					local cd = vSlot:FindFirstChild("Cooldown")
+					if cd and cd:IsA("GuiObject") and cd.Size.X.Scale > 0.02 then
+						return
+					end
+				end
+			end
+
+			lastTransformAttemptTick = tick()
+			local needSwap = (prevTool ~= fruitTool)
+			if needSwap then
+				pcall(function() hum:EquipTool(fruitTool) end)
+				task.wait(0.09)
+			end
+			tbl18:SendKeyPress("V", 0.08)
+			if needSwap and prevTool and prevTool.Parent == bp then
+				task.wait(0.24)
+				pcall(function()
+					if hum and hum.Health > 0 and prevTool.Parent == bp then
+						hum:EquipTool(prevTool)
+					end
+				end)
+			end
+		end, 0.35)
 
 		tbl18:CreateLoop("Auto Collect Fallen Fruits", function()
 			local fruitPart = tbl18:FindGroundFruit()
@@ -8656,10 +9091,8 @@ local function MorganMod_CombatHome(M)
 						local eatR = bestTool:FindFirstChild("EatRemote", true)
 						if eatR and eatR:IsA("RemoteFunction") then
 							eatR:InvokeServer()
-						elseif tbl5.VirtualInputManager then
-							tbl5.VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 1)
-							task.wait(0.05)
-							tbl5.VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 1)
+						else
+							bestTool:Activate()
 						end
 					end)
 				end
@@ -8667,6 +9100,7 @@ local function MorganMod_CombatHome(M)
 		end, 1.5)
 
 		tbl18:CreateLoop("Auto Soru Assist", function()
+			if tbl5.UserInputService and tbl5.UserInputService:GetFocusedTextBox() then return end
 			local char = localPlayer.Character
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
 			if not hrp then return end
@@ -8688,11 +9122,14 @@ local function MorganMod_CombatHome(M)
 			end
 			if nearestPos then
 				pcall(function()
-					hrp.CFrame = CFrame.lookAt(hrp.Position, Vector3.new(nearestPos.X, hrp.Position.Y, nearestPos.Z))
+					local remotes = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Remotes")
+					local commE = remotes and remotes:FindFirstChild("CommE")
+					if commE then
+						commE:FireServer("FlashStep", nearestPos)
+					end
 				end)
-				tbl18:SendKeyPress("R", 0.05)
 			end
-		end, 1.8)
+		end, 3.2)
 	end)
 	end
 
@@ -9272,27 +9709,43 @@ local function MorganMod_StatsBossChest(M)
 					end
 				elseif tbl14["Take Quest"] and not tbl14["No Quest"] then
 					if tbl18:isQuestOn() then
+						local activeTitle = string.lower(tbl18:GetActiveQuestTitle())
+						local expectedMob = string.lower(tostring(questInfo[3] or ""))
+						if activeTitle ~= "" and expectedMob ~= "" and not string.find(activeTitle, expectedMob, 1, true) then
+							tbl18:FireRemote("AbandonQuest")
+							task.wait(0.35)
+							return
+						end
 						if tbl18:FindEnemy({ questInfo[3] }) then
 							tbl18:EngageEnemy({ questInfo[3] })
 						else
 							tbl18:NavigateToSpawn({ questInfo[3] })
-							task.wait(1)
+							task.wait(0.6)
 						end
 					else
 						tbl18:FireRemote("StartQuest", questInfo[4], questInfo[1])
+						task.wait(0.45)
 					end
 				elseif tbl18:isQuestOn() then
+					local activeTitle = string.lower(tbl18:GetActiveQuestTitle())
+					local expectedMob = string.lower(tostring(questInfo[3] or ""))
+					if activeTitle ~= "" and expectedMob ~= "" and not string.find(activeTitle, expectedMob, 1, true) then
+						tbl18:FireRemote("AbandonQuest")
+						task.wait(0.35)
+						return
+					end
 					if tbl18:FindEnemy({ questInfo[3] }) then
 						tbl18:EngageEnemy({ questInfo[3] })
 					else
 						tbl18:NavigateToSpawn({ questInfo[3] })
-						task.wait(1)
+						task.wait(0.6)
 					end
 				else
 					local distance = tbl18:GetDistance(questInfo[2])
 
-					if distance and distance <= 5 then
+					if distance and distance <= 18 then
 						tbl18:FireRemote("StartQuest", questInfo[4], questInfo[1])
+						task.wait(0.55)
 					else
 						tbl18:ExecuteTween(questInfo[2])
 					end
@@ -11686,19 +12139,17 @@ local function MorganMod_SeaEvents(M)
 			local char = localPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local isSitting = (hum and hum.Sit == true)
-			local boats = tbl5.Workspace:FindFirstChild("Boats")
-			if boats then
-				for _, descendant in pairs(boats:GetDescendants()) do
-					if descendant:IsA("BasePart") and descendant.CanCollide == isSitting then
-						descendant.CanCollide = not isSitting
+			local myBoat = tbl18:GetPlayerBoat()
+			if myBoat and isSitting then
+				for _, descendant in ipairs(myBoat:GetDescendants()) do
+					if descendant:IsA("BasePart") and descendant.CanCollide then
+						descendant.CanCollide = false
 					end
 				end
-			end
-			if char then
-				for _, descendant in pairs(char:GetDescendants()) do
-					if descendant:IsA("BasePart") and descendant.CanCollide == isSitting then
-						descendant.CanCollide = not isSitting
-					end
+			elseif myBoat and not isSitting then
+				local seat = myBoat:FindFirstChild("VehicleSeat")
+				if seat and not seat.CanCollide then
+					seat.CanCollide = true
 				end
 			end
 		end, 0.25)
@@ -11711,8 +12162,8 @@ local function MorganMod_SeaEvents(M)
 			local playerBoat = tbl18:GetPlayerBoat()
 			if not (playerBoat and playerBoat:FindFirstChild("VehicleSeat")) then return end
 			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
-			local bHum = playerBoat:FindFirstChild("Humanoid") or playerBoat:FindFirstChild("Health")
-			local lowHP = bHum and (tonumber(bHum.Value) or 9999) < 750
+			local curHP = tbl18:GetBoatHealth(playerBoat)
+			local lowHP = curHP ~= nil and curHP < 750
 			local seat = playerBoat.VehicleSeat
 			if hum and not hum.Sit and lowHP then
 				if liftedBoat ~= playerBoat then
@@ -11735,32 +12186,98 @@ local function MorganMod_SeaEvents(M)
 		local seaPatrolAngle = 0
 		local roughDodgeOffset = 0
 		local lastRadarTick = 0
+		local lastSeaWeaponSwap = 0
+		local seaWeaponCursor = 1
+		local seaWeaponCycle = { "Blox Fruit", "Sword", "Melee", "Gun" }
 
-		local function FireSeaSkillsAndClick(aimCF, allowMeleeM1)
-			if aimCF then SetAim(aimCF) end
+		local function GetSeaPatrolCenter(dangerKey)
+			local seaIdx = tbl18:GetSeaIndex()
+			if seaIdx == 2 then
+				return CFrame.new(-1950, 0, -2950)
+			elseif seaIdx == 1 then
+				return CFrame.new(-3600, 0, 1200)
+			end
+			return tbl9.LevelSea[dangerKey] or tbl9.LevelSea["6"]
+		end
+
+		local function FindEnemySeaBoat(maxDist)
+			local enemiesFolder = tbl6.Enemies or (tbl5.Workspace and tbl5.Workspace:FindFirstChild("Enemies"))
+			if not enemiesFolder then return nil end
+			local myBoat = tbl18:GetPlayerBoat()
+			local limit = maxDist or 3500
+			local best, bestDist = nil, limit
+			for _, child in ipairs(enemiesFolder:GetChildren()) do
+				if child:IsA("Model") and child ~= myBoat then
+					local nm = string.lower(child.Name)
+					local isSeaShip = string.find(nm, "brigade", 1, true)
+						or string.find(nm, "fishboat", 1, true)
+						or string.find(nm, "haunted", 1, true)
+						or string.find(nm, "ghostship", 1, true)
+						or string.find(nm, "pirateship", 1, true)
+					if isSeaShip then
+						local hp = tbl18:GetBoatHealth(child)
+						if hp == nil or hp > 0 then
+							local part = child:FindFirstChild("VehicleSeat") or child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
+							if part then
+								local d = tbl18:GetDistance(part.Position)
+								if d < bestDist then
+									bestDist = d
+									best = child
+								end
+							end
+						end
+					end
+				end
+			end
+			return best
+		end
+
+		local function FireSeaSkillsAndClick(targetPartOrCF, allowMeleeM1)
+			local isPart = (typeof(targetPartOrCF) == "Instance" and targetPartOrCF:IsA("BasePart"))
+			local aimPos = isPart and targetPartOrCF.Position or (targetPartOrCF and targetPartOrCF.Position)
+			if isPart then
+				SetAim(targetPartOrCF, aimPos)
+			elseif targetPartOrCF then
+				SetAim(targetPartOrCF, aimPos)
+			end
 			tbl18:ActivateHaki()
+
+			local char = localPlayer.Character
+			local curTool = char and char:FindFirstChildOfClass("Tool")
 			local wpnChoice = tbl14["Choose Equip "]
 			if wpnChoice == "Random" or not wpnChoice then
-				local picks = { "Blox Fruit", "Sword", "Gun", "Melee" }
-				wpnChoice = picks[math.random(1, #picks)]
+				if tick() - lastSeaWeaponSwap >= 0.85 or not curTool then
+					lastSeaWeaponSwap = tick()
+					wpnChoice = seaWeaponCycle[seaWeaponCursor] or "Blox Fruit"
+					seaWeaponCursor = (seaWeaponCursor % #seaWeaponCycle) + 1
+					tbl18:EquipToolByTip(wpnChoice)
+					task.wait(0.07)
+					curTool = char and char:FindFirstChildOfClass("Tool")
+				else
+					wpnChoice = curTool.ToolTip
+				end
+			elseif not curTool or curTool.ToolTip ~= wpnChoice then
+				if tick() - lastSeaWeaponSwap >= 0.35 then
+					lastSeaWeaponSwap = tick()
+					tbl18:EquipToolByTip(wpnChoice)
+					task.wait(0.07)
+					curTool = char and char:FindFirstChildOfClass("Tool")
+				end
 			end
-			tbl18:EquipToolByTip(wpnChoice)
-			if wpnChoice == "Gun" then
-				tbl18:ExecuteGunAttack(aimCF and aimCF.Position)
-			elseif allowMeleeM1 ~= false and tbl14["Fruit M1 Attack"] ~= false then
+
+			if curTool and curTool.ToolTip == "Gun" then
+				tbl23:ExecuteGunAttack(curTool, isPart and targetPartOrCF or nil, aimPos)
+			elseif allowMeleeM1 ~= false then
 				tbl18:ExecuteBladeHits()
 			end
-			pcall(function()
-				local vu = game:GetService("VirtualUser")
-				local cam = workspace.CurrentCamera
-				if vu and cam then
-					vu:Button1Down(Vector2.new(0, 0), cam.CFrame)
-					vu:Button1Up(Vector2.new(0, 0), cam.CFrame)
-				end
-			end)
-			for _, sk in next, (tbl14["Skill  "] or { "Z", "X", "C", "V" }), nil do
+
+			for _, sk in ipairs(tbl14["Skill  "] or { "Z", "X", "C", "V" }) do
 				if tbl18:IsSkillAvailable(sk) then
-					tbl18:SendKeyPress(sk)
+					if isPart and targetPartOrCF.Parent then
+						SetAim(targetPartOrCF, targetPartOrCF.Position)
+					end
+					tbl18:SendKeyPress(sk, 0.045)
+					task.wait(0.04)
 				end
 			end
 		end
@@ -11772,7 +12289,7 @@ local function MorganMod_SeaEvents(M)
 			if hum and hum.Sit then
 				hum.Sit = false
 				hum.Jump = true
-				task.wait(0.1)
+				task.wait(0.12)
 			end
 		end
 
@@ -11782,8 +12299,8 @@ local function MorganMod_SeaEvents(M)
 			if not targetPart then return end
 			EnsureSafeDismount(playerBoat)
 			tbl18:ExecuteTween(targetPart.CFrame * CFrame.new(0, hoverHeight or 36, 0))
-			if tbl18:GetDistance(targetPart.Position) <= 165 then
-				FireSeaSkillsAndClick(targetPart.CFrame, true)
+			if tbl18:GetDistance(targetPart.Position) <= 175 then
+				FireSeaSkillsAndClick(targetPart, true)
 			end
 		end
 
@@ -11798,14 +12315,11 @@ local function MorganMod_SeaEvents(M)
 						local isSitting = (hum and hum.Sit == true)
 						local sb = tbl18:FindActiveSeaBeast()
 						local ts = tbl18:FindEnemy({ "Terrorshark" }, 3500)
-						local gs = tbl18:FindEnemy({ "PirateGrandBrigade", "PirateBrigade", "FishBoat" }, 3500, "Boat")
+						local gs = FindEnemySeaBoat(3500)
 						local pr = tbl18:FindEnemy({ "Piranha", "Shark", "Fish Crew Member" }, 2500)
 						local stateStr = isSitting and "SAILING" or (myBoat and myBoat.PrimaryPart and myBoat.PrimaryPart.Anchored and "ANCHORED" or "DISMOUNTED")
-						local bHp = "-"
-						if myBoat then
-							local bh = myBoat:FindFirstChild("Humanoid") or myBoat:FindFirstChild("Health")
-							if bh then bHp = tostring(math.floor(tonumber(bh.Value) or 0)) end
-						end
+						local hpNum = tbl18:GetBoatHealth(myBoat)
+						local bHp = hpNum and tostring(math.floor(hpNum)) or "-"
 						local threats = {}
 						if sb then table.insert(threats, "SeaBeast") end
 						if ts then table.insert(threats, "Terrorshark") end
@@ -11846,10 +12360,10 @@ local function MorganMod_SeaEvents(M)
 				local piranha = tbl18:FindEnemy({ "Piranha" }, 2500)
 				local shark = tbl18:FindEnemy({ "Shark" }, 2500)
 				local fishCrew = tbl18:FindEnemy({ "Fish Crew Member" }, 2500)
-				local ghostShip = tbl18:FindEnemy({ "PirateGrandBrigade", "PirateBrigade", "FishBoat" }, 3500, "Boat")
+				local ghostShip = FindEnemySeaBoat(3500)
 				local seaBeast = tbl18:FindActiveSeaBeast()
 				local dangerKey = tostring(tbl14["Select Level Danger"] or "6")
-				local zoneCF = tbl9.LevelSea[dangerKey] or tbl9.LevelSea["6"]
+				local zoneCF = GetSeaPatrolCenter(dangerKey)
 
 				if tbl14.Terrorshark ~= false and terrorshark then
 					local hrp = terrorshark:FindFirstChild("HumanoidRootPart") or terrorshark.PrimaryPart
@@ -11861,22 +12375,24 @@ local function MorganMod_SeaEvents(M)
 						end
 					end
 				elseif tbl14["Attack Sea Beasts"] ~= false and seaBeast then
-					local hrp = seaBeast:FindFirstChild("HumanoidRootPart") or seaBeast.PrimaryPart
-					if hrp and tbl18:GetDistance(hrp.Position) <= 5000 then
+					local hrp = seaBeast:FindFirstChild("HumanoidRootPart") or seaBeast.PrimaryPart or seaBeast:FindFirstChild("Head") or seaBeast:FindFirstChildWhichIsA("BasePart")
+					if hrp and tbl18:GetDistance(hrp.Position) <= 4500 then
 						EnsureSafeDismount(playerBoat)
 						TeleportToSeaBeast(seaBeast)
 						if tbl18:GetDistance(hrp.Position) <= 320 then
-							FireSeaSkillsAndClick(hrp.CFrame, false)
+							FireSeaSkillsAndClick(hrp, true)
 						end
 					end
-				elseif tbl14["Attack Ghost Ship"] ~= false and ghostShip and ghostShip:FindFirstChild("VehicleSeat") then
-					local seat = ghostShip.VehicleSeat
-					EnsureSafeDismount(playerBoat)
-					local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
-					local hoverH = (hum and hum.Health <= 4500) and 125 or 54
-					tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, hoverH, 0))
-					if tbl18:GetDistance(seat.Position) <= 150 then
-						FireSeaSkillsAndClick(seat.CFrame, true)
+				elseif tbl14["Attack Ghost Ship"] ~= false and ghostShip then
+					local seat = ghostShip:FindFirstChild("VehicleSeat") or ghostShip:FindFirstChild("HumanoidRootPart") or ghostShip.PrimaryPart or ghostShip:FindFirstChildWhichIsA("BasePart")
+					if seat then
+						EnsureSafeDismount(playerBoat)
+						local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+						local hoverH = (hum and hum.Health <= 4500) and 125 or 54
+						tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, hoverH, 0))
+						if tbl18:GetDistance(seat.Position) <= 175 then
+							FireSeaSkillsAndClick(seat, true)
+						end
 					end
 				elseif tbl14["Attack Piranha"] ~= false and piranha then
 					EngageWaterEnemy(piranha, 32, playerBoat)
@@ -11890,28 +12406,42 @@ local function MorganMod_SeaEvents(M)
 					if not hum or not hum.Sit then
 						tbl18:StopBoatTween(playerBoat, tbl14["Auto Stop & Anchor Boat"] ~= false)
 						if tbl14["Auto Return To Boat"] ~= false and seat then
-							tbl18:UnanchorBoat(playerBoat)
-							tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, 2, 0))
+							local seatDist = tbl18:GetDistance(seat.Position)
+							if seatDist <= 18 then
+								tbl18:UnanchorBoat(playerBoat)
+								tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, 1.5, 0))
+								if seatDist <= 12 then
+									pcall(function() seat:Sit(hum) end)
+								end
+							else
+								tbl18:ExecuteTween(seat.CFrame * CFrame.new(0, 4, 0))
+							end
 						end
-					else
+					elseif seat then
 						local boatPos = (playerBoat.PrimaryPart and playerBoat.PrimaryPart.Position) or seat.Position
 						local distToZone = (boatPos - zoneCF.Position).Magnitude
 						if tbl5.Lighting:FindFirstChild("RainCorrection") and tbl5.Lighting.RainCorrection.Enabled and tbl14["Auto Dodge Rough Sea"] ~= false then
-							roughDodgeOffset = (roughDodgeOffset + 0.25) % (math.pi * 2)
 							local dodgeCF = zoneCF * CFrame.new(math.cos(roughDodgeOffset) * 520, 8, math.sin(roughDodgeOffset) * 520)
+							if (boatPos - dodgeCF.Position).Magnitude < 190 then
+								roughDodgeOffset = (roughDodgeOffset + 0.9) % (math.pi * 2)
+								dodgeCF = zoneCF * CFrame.new(math.cos(roughDodgeOffset) * 520, 8, math.sin(roughDodgeOffset) * 520)
+							end
 							tbl18:ExecuteBoatTween(playerBoat, dodgeCF)
-						elseif distToZone > 750 then
+						elseif distToZone > 950 then
 							tbl18:ExecuteBoatTween(playerBoat, zoneCF * CFrame.new(0, 8, 0))
 						else
-							seaPatrolAngle = (seaPatrolAngle + 0.14) % (math.pi * 2)
-							local orbitPos = zoneCF * CFrame.new(math.cos(seaPatrolAngle) * 780, 8, math.sin(seaPatrolAngle) * 780)
-							tbl18:ExecuteBoatTween(playerBoat, orbitPos)
+							local orbitCF = zoneCF * CFrame.new(math.cos(seaPatrolAngle) * 760, 8, math.sin(seaPatrolAngle) * 760)
+							if (boatPos - orbitCF.Position).Magnitude < 210 then
+								seaPatrolAngle = (seaPatrolAngle + 0.78) % (math.pi * 2)
+								orbitCF = zoneCF * CFrame.new(math.cos(seaPatrolAngle) * 760, 8, math.sin(seaPatrolAngle) * 760)
+							end
+							tbl18:ExecuteBoatTween(playerBoat, orbitCF)
 						end
 					end
 				else
 					tbl18:BuySeaBoatAtDealer(tbl14["Select Buy Boat"])
 				end
-			end, 0.08)
+			end, 0.12)
 		end)
 	end
 
@@ -15518,20 +16048,34 @@ local function MorganMod_WeatherPvP(M)
 	local PvPESPSec = T.ESP:AddSection("PvP ESP & Tracker", true)
 	local pvpEspMaxDist = math.huge
 
+	local pvpTempBlacklist = {}
+	local function BlacklistPvPTarget(plr, seconds)
+		if plr then
+			pvpTempBlacklist[plr] = tick() + (seconds or 20)
+		end
+	end
+
 	local function IsEnemyPlayer(plr)
 		if not plr or plr == localPlayer then return false end
+		local exp = pvpTempBlacklist[plr]
+		if exp and tick() < exp then return false end
 		if tbl14["PvP Team Check"] ~= false and localPlayer.Team and plr.Team == localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
+			return false
+		end
+		if tbl14["PvP Skip Allies"] then
+			local okFriend, isFriend = pcall(function() return localPlayer:IsFriendsWith(plr.UserId) end)
+			if okFriend and isFriend then return false end
+		end
+		local pData = plr:FindFirstChild("Data")
+		local pLv = pData and pData:FindFirstChild("Level")
+		if pLv and tonumber(pLv.Value) and tonumber(pLv.Value) < 20 then
 			return false
 		end
 		return true
 	end
 
 	local function IsInSafeZone(char)
-		if not char then return true end
-		if char:FindFirstChildOfClass("ForceField") then return true end
-		local hum = char:FindFirstChildOfClass("Humanoid")
-		if not hum or hum.Health <= 0 then return true end
-		return false
+		return tbl18:IsInSafeZone(char)
 	end
 
 	local function ClearPvPESP()
@@ -15649,21 +16193,68 @@ local function MorganMod_WeatherPvP(M)
 		end
 	end)
 
-	-- 3) PvP AIMBOT, AUTO SHOT & AUTO FARM BOUNTY
-	local PvPCombatSec = v19:AddSection("PvP Aimbot, Auto Shot & Bounty", true)
+	-- 3) PvP AIMBOT, AUTO SHOT, TARGET KILL & AUTO FARM BOUNTY (OVERHAULED)
+	local PvPCombatSec = v19:AddSection("PvP Aimbot, Target Kill & Bounty", true)
 	local aimTargetMode = "Closest Player"
 	local aimPartName = "HumanoidRootPart"
+	local aimPredictionSec = 0.115
+	local selectedPvPPlayerName = ""
+	local spectateTargetOn = false
 	local bountySkills = { "Z", "X", "C", "V" }
+	local bountyWeapons = { "Blox Fruit", "Sword", "Melee", "Gun" }
 	tbl14["PvP Team Check"] = (tbl14["PvP Team Check"] ~= false)
 	tbl14["PvP Skip SafeZone"] = (tbl14["PvP Skip SafeZone"] ~= false)
+	tbl14["PvP Auto Enable"] = (tbl14["PvP Auto Enable"] ~= false)
+	tbl14["PvP Skip Allies"] = (tbl14["PvP Skip Allies"] == true)
+	tbl14["PvP Auto Chase"] = (tbl14["PvP Auto Chase"] == true)
+	tbl14["PvP Auto M1"] = (tbl14["PvP Auto M1"] == true)
+
+	local function GetPlayerNamesList()
+		local list = { "None (Auto Closest)" }
+		for _, plr in ipairs(tbl5.Players:GetPlayers()) do
+			if plr ~= localPlayer then
+				table.insert(list, plr.Name)
+			end
+		end
+		return list
+	end
+
+	local function FindSelectedPvPTarget()
+		if selectedPvPPlayerName == "" or selectedPvPPlayerName == "None (Auto Closest)" then
+			return nil, nil
+		end
+		for _, plr in ipairs(tbl5.Players:GetPlayers()) do
+			if plr ~= localPlayer and plr.Name == selectedPvPPlayerName and plr.Character then
+				local char = plr.Character
+				local hum = char:FindFirstChildOfClass("Humanoid")
+				local part = char:FindFirstChild(aimPartName) or char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
+				if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+					return plr, part
+				end
+			end
+		end
+		return nil, nil
+	end
 
 	local function GetBestPvPTarget(maxRange)
 		local myChar = localPlayer.Character
 		local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
 		if not myRoot then return nil, nil end
 		local limit = maxRange or 2500
-		local bestPlr, bestPart, bestScore = nil, nil, math.huge
 
+		if aimTargetMode == "Selected Target Only" or (selectedPvPPlayerName ~= "" and selectedPvPPlayerName ~= "None (Auto Closest)") then
+			local selPlr, selPart = FindSelectedPvPTarget()
+			if selPlr and selPart and (not tbl14["PvP Skip SafeZone"] or not IsInSafeZone(selPlr.Character)) then
+				if (myRoot.Position - selPart.Position).Magnitude <= limit then
+					return selPlr, selPart
+				end
+			end
+			if aimTargetMode == "Selected Target Only" then
+				return nil, nil
+			end
+		end
+
+		local bestPlr, bestPart, bestScore = nil, nil, math.huge
 		for _, plr in ipairs(tbl5.Players:GetPlayers()) do
 			if plr ~= localPlayer and IsEnemyPlayer(plr) and plr.Character then
 				local char = plr.Character
@@ -15695,13 +16286,42 @@ local function MorganMod_WeatherPvP(M)
 	end
 
 	local function GetPredictedPosition(part)
-		if not part then return Vector3.zero end
+		if not part or not part.Parent then return Vector3.zero end
 		local vel = Vector3.zero
 		pcall(function() vel = part.AssemblyLinearVelocity end)
-		return part.Position + vel * 0.11
+		return part.Position + vel * aimPredictionSec
 	end
 
-	result2:Dropdown(PvPCombatSec, "Aimbot Target Mode", "How PvP Aimbot selects enemies", false, { "Closest Player", "Lowest HP", "Highest Bounty" }, { "Closest Player" }, function(arg)
+	local playerSelectDropdown = result2:Dropdown(PvPCombatSec, "Select Target Player", "Pick a specific player to target, spectate, or Auto Kill", false, GetPlayerNamesList(), { "None (Auto Closest)" }, function(arg)
+		selectedPvPPlayerName = tostring(arg or "")
+	end)
+
+	result2:Button(PvPCombatSec, "Refresh Target Player List", "Reload live server players into Select Target Player dropdown", function()
+		if playerSelectDropdown and type(playerSelectDropdown.Refresh) == "function" then
+			playerSelectDropdown:Refresh(GetPlayerNamesList())
+		elseif playerSelectDropdown and type(playerSelectDropdown.SetOptions) == "function" then
+			playerSelectDropdown:SetOptions(GetPlayerNamesList())
+		end
+		v9:SetNotification({ "Morgan PvP", "Players Refreshed", tostring(#tbl5.Players:GetPlayers() - 1) .. " opponents detected in server.", 3, 0.5 })
+	end)
+
+	result2:Toggle(PvPCombatSec, "Spectate Selected Player", "Watch the selected opponent with your camera", false, function(arg)
+		spectateTargetOn = (arg == true)
+		if not spectateTargetOn then
+			pcall(function()
+				local cam = tbl5.Workspace and tbl5.Workspace.CurrentCamera
+				local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if cam and hum then cam.CameraSubject = hum end
+			end)
+		end
+	end)
+
+	result2:Toggle(PvPCombatSec, "Auto Kill Target Player", "Lock onto the selected player, enable PvP, orbit behind & full-combo them", false, function(arg)
+		tbl16:SetSave("Auto Kill Target Player", arg)
+		tbl18:StopTween(arg)
+	end)
+
+	result2:Dropdown(PvPCombatSec, "Aimbot Target Mode", "How PvP Aimbot & Bounty Farm prioritize enemies", false, { "Closest Player", "Lowest HP", "Highest Bounty", "Selected Target Only" }, { "Closest Player" }, function(arg)
 		aimTargetMode = tostring(arg)
 	end)
 
@@ -15709,36 +16329,57 @@ local function MorganMod_WeatherPvP(M)
 		aimPartName = tostring(arg)
 	end)
 
+	result2:Dropdown(PvPCombatSec, "Velocity Prediction Lead (ms)", "Lead moving/dashing players automatically", false, { "70", "115", "150", "190" }, { "115" }, function(arg)
+		aimPredictionSec = math.clamp((tonumber(arg) or 115) / 1000, 0.04, 0.25)
+	end)
+
+	result2:Toggle(PvPCombatSec, "Auto Enable PvP (Anti-Shield)", "Automatically invoke EnablePvp if your PvP shield is disabled", true, function(arg)
+		tbl14["PvP Auto Enable"] = (arg == true)
+	end)
+
 	result2:Toggle(PvPCombatSec, "PvP Team Check", "Skip players on your own Marine team", true, function(arg)
 		tbl14["PvP Team Check"] = arg
 	end)
 
-	result2:Toggle(PvPCombatSec, "Skip SafeZone / Shield", "Ignore players with ForceField protection", true, function(arg)
+	result2:Toggle(PvPCombatSec, "Skip Friends / Allies", "Avoid targeting Roblox friends during Bounty Farm", false, function(arg)
+		tbl14["PvP Skip Allies"] = (arg == true)
+	end)
+
+	result2:Toggle(PvPCombatSec, "Skip SafeZone / Shield / Lv < 20", "Ignore players inside SafeZones, ForceFields, or under Lv.20", true, function(arg)
 		tbl14["PvP Skip SafeZone"] = arg
 	end)
 
-	result2:Toggle(PvPCombatSec, "PvP Aimbot (Silent Aim)", "Lock Silent Aim & skills onto nearest enemy player", false, function(arg)
+	result2:Toggle(PvPCombatSec, "PvP Aimbot (Silent Aim)", "Lock Silent Aim, Mouse.Hit & skill vectors onto moving enemy player", false, function(arg)
 		tbl16:SetSave("PvP Aimbot", arg)
 		if not arg then
 			SetAim(nil)
 		end
 	end)
 
-	result2:Toggle(PvPCombatSec, "PvP Camera Lock", "Smoothly rotate camera toward locked PvP target", false, function(arg)
+	result2:Toggle(PvPCombatSec, "PvP Camera Lock", "Smoothly rotate camera toward predicted enemy position", false, function(arg)
 		tbl16:SetSave("PvP Camera Lock", arg)
 	end)
 
-	result2:Toggle(PvPCombatSec, "Auto Shot (Gun / Aimbot)", "Auto aim & fire equipped Gun or Skull/Soul Guitar at enemies", false, function(arg)
+	result2:Toggle(PvPCombatSec, "Auto Shot (Gun / Aimbot)", "Auto aim & fire equipped Gun, Soul Guitar, or Dragonstorm at enemies", false, function(arg)
 		tbl16:SetSave("PvP Auto Shot", arg)
 	end)
 
-	result2:Dropdown(PvPCombatSec, "Bounty Farm Skills", "Skills used during Auto Farm Bounty", true, { "Z", "X", "C", "V", "F" }, { "Z", "X", "C", "V" }, function(arg)
+	result2:Dropdown(PvPCombatSec, "Bounty Farm Skills", "Skills cast during Auto Farm Bounty & Target Kill", true, { "Z", "X", "C", "V", "F" }, { "Z", "X", "C", "V" }, function(arg)
 		if type(arg) == "table" and #arg > 0 then
 			bountySkills = arg
 		end
 	end)
 
-	result2:Toggle(PvPCombatSec, "Auto Farm Bounty", "Hunt enemy players automatically for Bounty/Honor", false, function(arg)
+	result2:Toggle(PvPCombatSec, "Auto Chase / Move To Target", "Opt-in: fly/orbit near target during Bounty/Target Kill (OFF = you control movement)", false, function(arg)
+		tbl14["PvP Auto Chase"] = (arg == true)
+		if not arg then tbl18:StopTween(false) end
+	end)
+
+	result2:Toggle(PvPCombatSec, "Auto M1 Melee / Fruit Hit (Remote)", "Opt-in: send silent close-range M1 hits on PvP targets (OFF = no auto-click)", false, function(arg)
+		tbl14["PvP Auto M1"] = (arg == true)
+	end)
+
+	result2:Toggle(PvPCombatSec, "Auto Farm Bounty", "Multi-weapon Bounty Hunter with Silent Aim, Skill Combo & Anti-Stall", false, function(arg)
 		tbl16:SetSave("Auto Farm Bounty", arg)
 		tbl18:StopTween(arg)
 	end)
@@ -15749,6 +16390,16 @@ local function MorganMod_WeatherPvP(M)
 
 	result2:Toggle(PvPCombatSec, "Hop On Low HP (<25%)", "Escape/Server hop if your HP drops below 25%", false, function(arg)
 		tbl16:SetSave("Bounty Safe Escape", arg)
+	end)
+
+	result2:Button(PvPCombatSec, "Clear PvP Skip Blacklist & Enable PvP", "Reset skipped targets and force-enable PvP mode immediately", function()
+		pvpTempBlacklist = {}
+		pcall(function()
+			if tbl6 and tbl6.CommF_ then
+				tbl6.CommF_:InvokeServer("EnablePvp")
+			end
+		end)
+		v9:SetNotification({ "Morgan PvP", "Ready for Combat", "Blacklist cleared & EnablePvp sent.", 3, 0.5 })
 	end)
 
 	local lastLockedChar = nil
@@ -15782,74 +16433,175 @@ local function MorganMod_WeatherPvP(M)
 		end)
 	end
 
-	-- PvP Aimbot + Camera Lock Heartbeat
+	-- Fast PvP Aimbot + Camera Lock + Spectate Heartbeat
 	tbl4.__spawn(function()
 		while not v9.Unloaded do
-			local activeCombat = tbl14["PvP Aimbot"] or tbl14["PvP Camera Lock"] or tbl14["PvP Auto Shot"]
+			if spectateTargetOn then
+				pcall(function()
+					local _, sPart = FindSelectedPvPTarget()
+					local cam = tbl5.Workspace and tbl5.Workspace.CurrentCamera
+					local sHum = sPart and sPart.Parent and sPart.Parent:FindFirstChildOfClass("Humanoid")
+					if cam and sHum then
+						cam.CameraSubject = sHum
+					end
+				end)
+			end
+
+			local activeCombat = tbl14["PvP Aimbot"] or tbl14["PvP Camera Lock"] or tbl14["PvP Auto Shot"] or tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"]
 			if activeCombat then
-				local _, targetPart = GetBestPvPTarget(1800)
-				if targetPart then
-					SetAim(targetPart)
+				local _, targetPart = GetBestPvPTarget(2200)
+				if targetPart and targetPart.Parent then
+					local pred = GetPredictedPosition(targetPart)
+					SetAim(targetPart, pred)
 					UpdateTargetLockVisual(targetPart.Parent)
 					if tbl14["PvP Camera Lock"] then
 						pcall(function()
 							local cam = tbl5.Workspace.CurrentCamera
 							if cam then
-								local pred = GetPredictedPosition(targetPart)
-								cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, pred), 0.35)
+								cam.CFrame = cam.CFrame:Lerp(CFrame.lookAt(cam.CFrame.Position, pred), 0.42)
 							end
 						end)
 					end
-				elseif not tbl14["Auto Farm Bounty"] then
+				elseif not (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"]) then
 					SetAim(nil)
 					UpdateTargetLockVisual(nil)
 				end
-			elseif not tbl14["Auto Farm Bounty"] then
+			else
 				UpdateTargetLockVisual(nil)
 			end
-			task.wait(0.05)
+			task.wait(0.03)
 		end
 	end)
 
 	-- PvP Auto Shot Loop
 	tbl4.__spawn(function()
 		tbl18:CreateLoop("PvP Auto Shot", function()
+			if tbl14["PvP Auto Enable"] ~= false then
+				tbl18:EnsurePvPEnabled()
+			end
 			local _, targetPart = GetBestPvPTarget(850)
 			if not targetPart then return end
 
 			local predPos = GetPredictedPosition(targetPart)
-			SetAim(targetPart)
+			SetAim(targetPart, predPos)
 
 			local char = localPlayer.Character
 			if not char then return end
 			local tool = char:FindFirstChildOfClass("Tool")
 			if not tool or tool.ToolTip ~= "Gun" then
 				tbl18:EquipToolByTip("Gun")
+				task.wait(0.065)
 				tool = char:FindFirstChildOfClass("Tool")
 			end
-
-			if tbl7.ShootGunEvent then
-				pcall(function()
-					tbl7.ShootGunEvent:FireServer(predPos, { targetPart })
-				end)
+			if tool and tool.ToolTip == "Gun" then
+				tbl23:ExecuteGunAttack(tool, targetPart, predPos)
 			end
-			if tool then
-				local lcr = tool:FindFirstChild("LeftClickRemote", true)
-				if lcr and lcr:IsA("RemoteEvent") then
-					pcall(function()
-						local hrp = char:FindFirstChild("HumanoidRootPart")
-						local dir = hrp and (predPos - hrp.Position).Unit or Vector3.new(0, 0, -1)
-						lcr:FireServer(dir, 1)
-					end)
-				end
-			end
-		end, 0.08)
+		end, 0.07)
 	end)
 
-	-- Auto Farm Bounty Loop
+	-- Shared High-Accuracy PvP Bounty & Target Combat Step
 	local __noBountySince = 0
+	local __lastTargetPlr, __lastTargetHP, __stalledSince = nil, math.huge, 0
+	local __weaponCursor = 1
+	local __lastWeaponSwapTick = 0
+
+	local function RunPvPHuntStep(targetPlr, targetPart)
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		if not (char and hum and hrp and hum.Health > 0 and targetPlr and targetPart and targetPart.Parent) then return end
+
+		if tbl14["PvP Auto Enable"] ~= false then
+			tbl18:EnsurePvPEnabled()
+		end
+
+		local tChar = targetPart.Parent
+		local tHum = tChar:FindFirstChildOfClass("Humanoid")
+		if not tHum or tHum.Health <= 0 then return end
+
+		-- Stall detector: if enemy takes 0 damage for 6s in close combat, blacklist temporarily so farm doesn't freeze
+		if __lastTargetPlr ~= targetPlr then
+			__lastTargetPlr = targetPlr
+			__lastTargetHP = tHum.Health
+			__stalledSince = tick()
+		elseif tHum.Health < __lastTargetHP - 5 then
+			__lastTargetHP = tHum.Health
+			__stalledSince = tick()
+		end
+
+		local predPos = GetPredictedPosition(targetPart)
+		SetAim(targetPart, predPos)
+		tbl18:ActivateHaki()
+		pcall(function() tbl18:FireRemote("KenEvent", true) end)
+
+		if tbl14["PvP Auto Chase"] then
+			local lookVec = targetPart.CFrame.LookVector
+			local orbitCF = CFrame.lookAt(predPos - (lookVec * 14) + Vector3.new(0, 6, 0), predPos)
+			tbl18:ExecuteTween(orbitCF)
+		end
+
+		local dist = (hrp.Position - targetPart.Position).Magnitude
+		if dist <= 135 then
+			if tick() - __stalledSince > 6.5 and targetPlr ~= select(1, FindSelectedPvPTarget()) then
+				BlacklistPvPTarget(targetPlr, 20)
+				__lastTargetPlr = nil
+				v9:SetNotification({ "Morgan PvP", "Skipping Unkillable Target", targetPlr.Name .. " took 0 dmg (SafeZone/PvP Off) — switching!", 3, 0.5 })
+				return
+			end
+
+			-- Trigger Race V3/V4 burst if available
+			if tbl5.VirtualInputManager and tick() - __lastWeaponSwapTick > 1.2 then
+				pcall(function() tbl18:SendKeyPress("T", 0.03) end)
+			end
+
+			-- Rotate smoothly across Fruit -> Sword -> Melee -> Gun so cooldowns are always used
+			if tick() - __lastWeaponSwapTick >= 0.65 then
+				__lastWeaponSwapTick = tick()
+				local tip = bountyWeapons[__weaponCursor] or "Blox Fruit"
+				__weaponCursor = (__weaponCursor % #bountyWeapons) + 1
+				tbl18:EquipToolByTip(tip)
+				task.wait(0.07)
+			end
+
+			local curTool = char:FindFirstChildOfClass("Tool")
+			SetAim(targetPart, GetPredictedPosition(targetPart))
+			if tbl14["PvP Auto M1"] then
+				if curTool and curTool.ToolTip == "Gun" then
+					tbl23:ExecuteGunAttack(curTool, targetPart, GetPredictedPosition(targetPart))
+				else
+					tbl18:ExecuteBladeHits()
+				end
+			end
+
+			for _, key in ipairs(bountySkills) do
+				if tbl18:IsSkillAvailable(key) then
+					SetAim(targetPart, GetPredictedPosition(targetPart))
+					tbl18:SendKeyPress(key, 0.04)
+					task.wait(0.045)
+				end
+			end
+		else
+			__stalledSince = tick()
+		end
+	end
+
 	tbl4.__spawn(function()
+		tbl18:CreateLoop("Auto Kill Target Player", function()
+			local char = localPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if not (char and hum and hrp and hum.Health > 0) then return end
+
+			local tPlr, tPart = FindSelectedPvPTarget()
+			if tPlr and tPart then
+				if not tbl14["PvP Skip SafeZone"] or not IsInSafeZone(tPlr.Character) then
+					RunPvPHuntStep(tPlr, tPart)
+				end
+			end
+		end, 0.06)
+
 		tbl18:CreateLoop("Auto Farm Bounty", function()
+			if tbl14["Auto Kill Target Player"] then return end
 			local char = localPlayer.Character
 			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -15861,7 +16613,7 @@ local function MorganMod_WeatherPvP(M)
 				end)
 				tbl18:ExecuteTween(hrp.CFrame * CFrame.new(0, 600, 0), 300)
 				task.wait(0.8)
-				tbl18:ServerHop("Singapore", tonumber(tbl14["Count Player"]) or 10)
+				tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 10)
 				task.wait(3)
 				return
 			end
@@ -15869,36 +16621,22 @@ local function MorganMod_WeatherPvP(M)
 			local targetPlr, targetPart = GetBestPvPTarget(15000)
 			if targetPlr and targetPart then
 				__noBountySince = 0
-				local predPos = GetPredictedPosition(targetPart)
-				SetAim(targetPart)
-				tbl18:ActivateHaki()
-				tbl18:ExecuteTween(targetPart.CFrame * CFrame.new(0, 6, 4))
-
-				local dist = (hrp.Position - targetPart.Position).Magnitude
-				if dist <= 65 then
-					tbl18:EquipSelectedTool()
-					tbl18:ExecuteBladeHits()
-					for _, key in ipairs(bountySkills) do
-						if tbl18:IsSkillAvailable(key) then
-							tbl18:SendKeyPress(key)
-						end
-					end
-				end
+				RunPvPHuntStep(targetPlr, targetPart)
 			else
 				if tbl14["Bounty Auto Hop"] ~= false then
 					if __noBountySince == 0 then
 						__noBountySince = tick()
-					elseif tick() - __noBountySince >= 3 then
+					elseif tick() - __noBountySince >= 3.5 then
 						__noBountySince = tick()
 						pcall(function()
 							v9:SetNotification({ "Morgan Hub • Bounty", "No Targets Left", "Server hopping for more bounty targets...", 4, 0.5 })
 						end)
-						tbl18:ServerHop("Singapore", tonumber(tbl14["Count Player"]) or 10)
+						tbl18:ServerHop("Auto (All Regions)", tonumber(tbl14["Count Player"]) or 10)
 						task.wait(3)
 					end
 				end
 			end
-		end, 0.1)
+		end, 0.06)
 	end)
 
 	-- 4) DRAGON STORM OVERDRIVE (Fixed Auto / Fast Attack / Inf Dragonstorm Attack)
@@ -16045,8 +16783,8 @@ local function MorganMod_WeatherPvP(M)
 	local macroRunning = false
 	local selectedComboPreset = "Fruit -> Sword -> Melee (Balanced)"
 	local macroStepDelay = 0.09
-	tbl14["Auto Air Flash Step"] = (tbl14["Auto Air Flash Step"] ~= false)
-	tbl14["Auto Flash Step Always"] = (tbl14["Auto Flash Step Always"] ~= false)
+	tbl14["Auto Air Flash Step"] = (tbl14["Auto Air Flash Step"] == true)
+	tbl14["Auto Flash Step Always"] = (tbl14["Auto Flash Step Always"] == true)
 
 	local function IsTargetAirborne(targetChar, targetPart)
 		if not targetChar or not targetPart then return false end
@@ -16081,7 +16819,7 @@ local function MorganMod_WeatherPvP(M)
 		local predPos = GetPredictedPosition(targetPart)
 		local snapCF = CFrame.lookAt(predPos + Vector3.new(0, 2.2, 3.2), predPos)
 
-		-- Trigger native Soru / FlashStep remote + key, plus precision aerial/ground CFrame snap
+		-- Trigger native Soru / FlashStep remote without blocking GUI input or hijacking camera
 		pcall(function()
 			local remotes = tbl5.ReplicatedStorage:FindFirstChild("Remotes")
 			local commE = remotes and remotes:FindFirstChild("CommE")
@@ -16089,14 +16827,9 @@ local function MorganMod_WeatherPvP(M)
 				commE:FireServer("FlashStep", snapCF.Position)
 			end
 		end)
-		pcall(function() tbl18:SendKeyPress("R", 0.04) end)
 		pcall(function()
 			myRoot.AssemblyLinearVelocity = Vector3.zero
 			myRoot.CFrame = snapCF
-			local cam = tbl5.Workspace.CurrentCamera
-			if cam then
-				cam.CFrame = CFrame.lookAt(cam.CFrame.Position, predPos)
-			end
 		end)
 	end
 
@@ -16121,6 +16854,19 @@ local function MorganMod_WeatherPvP(M)
 		},
 	}
 
+	local lastFlashStepTick = 0
+	local function PerformAirFlashStepSafe(targetPart, myRoot)
+		if not targetPart or not myRoot then return end
+		local dist = (myRoot.Position - targetPart.Position).Magnitude
+		if dist > 16 and (tick() - lastFlashStepTick >= 3.2) then
+			lastFlashStepTick = tick()
+			PerformAirFlashStep(targetPart)
+		else
+			local pred = GetPredictedPosition(targetPart)
+			tbl18:ExecuteTween(CFrame.lookAt(pred - (targetPart.CFrame.LookVector * 6.5) + Vector3.new(0, 3.5, 0), pred))
+		end
+	end
+
 	local function RunAirComboMacroBurst(forceRun)
 		if macroRunning and not forceRun then return end
 		local targetPlr, targetPart = GetBestPvPTarget(1200)
@@ -16130,41 +16876,49 @@ local function MorganMod_WeatherPvP(M)
 		end
 		macroRunning = true
 		pcall(function()
+			if tbl14["PvP Auto Enable"] ~= false then
+				tbl18:EnsurePvPEnabled()
+			end
 			local targetChar = targetPart.Parent
 			local isAir = IsTargetAirborne(targetChar, targetPart)
+			local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
 			tbl18:ActivateHaki()
-			SetAim(targetPart)
+			SetAim(targetPart, GetPredictedPosition(targetPart))
 
-			if tbl14["Auto Flash Step Always"] or (tbl14["Auto Air Flash Step"] and isAir) then
-				macroStatusText = isAir and "AIR FLASH STEP" or "GROUND FLASH STEP"
-				PerformAirFlashStep(targetPart)
+			if myRoot and (tbl14["Auto Flash Step Always"] or (tbl14["Auto Air Flash Step"] and isAir)) then
+				macroStatusText = isAir and "AIR LOCK" or "GROUND LOCK"
+				PerformAirFlashStepSafe(targetPart, myRoot)
 				task.wait(0.05)
 			else
 				macroStatusText = "LOCKING..."
-				local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
 				if myRoot and (myRoot.Position - targetPart.Position).Magnitude > 14 then
-					PerformAirFlashStep(targetPart)
+					PerformAirFlashStepSafe(targetPart, myRoot)
 				end
 			end
 
 			local sequence = ComboPresets[selectedComboPreset] or ComboPresets["Fruit -> Sword -> Melee (Balanced)"]
 			for _, step in ipairs(sequence) do
 				if not targetPart or not targetPart.Parent or v9.Unloaded then break end
-				if tbl14["Auto Flash Step Always"] or (tbl14["Auto Air Flash Step"] and IsTargetAirborne(targetChar, targetPart)) then
-					local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
-					if myRoot and (myRoot.Position - targetPart.Position).Magnitude > 18 then
-						PerformAirFlashStep(targetPart)
+				myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+				if myRoot and (tbl14["Auto Flash Step Always"] or (tbl14["Auto Air Flash Step"] and IsTargetAirborne(targetChar, targetPart))) then
+					if (myRoot.Position - targetPart.Position).Magnitude > 18 then
+						PerformAirFlashStepSafe(targetPart, myRoot)
 					end
 				end
 
 				macroStatusText = step.tip .. " MACRO"
 				tbl18:EquipToolByTip(step.tip)
-				SetAim(targetPart)
+				task.wait(0.065)
 				for _, key in ipairs(step.keys) do
-					tbl18:SendKeyPress(key, 0.04)
-					task.wait(macroStepDelay)
+					if not targetPart or not targetPart.Parent or v9.Unloaded then break end
+					SetAim(targetPart, GetPredictedPosition(targetPart))
+					if tbl18:IsSkillAvailable(key) then
+						tbl18:SendKeyPress(key, 0.04)
+						task.wait(macroStepDelay)
+					end
 				end
 				if step.m1 then
+					SetAim(targetPart, GetPredictedPosition(targetPart))
 					tbl18:ExecuteBladeHits()
 				end
 			end
@@ -16270,7 +17024,7 @@ local function MorganMod_WeatherPvP(M)
 		return hudGui
 	end
 
-	local comboHudVisible = (tbl5.UserInputService and tbl5.UserInputService.TouchEnabled) or false
+	local comboHudVisible = false
 	local comboHudCollapsed = false
 	local comboHudGui, comboHudCard, comboHudReopenBtn, comboAutoBtn, comboTargetLbl, comboStateLbl = nil, nil, nil, nil, nil, nil
 
@@ -16365,10 +17119,22 @@ local function MorganMod_WeatherPvP(M)
 		mCreate("UICorner", { CornerRadius = UDim.new(0, 6) }, toggleMainGuiBtn)
 		toggleMainGuiBtn.MouseButton1Click:Connect(function()
 			pcall(function()
-				for _, g in ipairs(playerGui:GetChildren()) do
-					if g:IsA("ScreenGui") and g.Name == "MorganHub_FallbackUI" then
-						g.Enabled = not g.Enabled
+				local roots = { playerGui }
+				pcall(function() table.insert(roots, game:GetService("CoreGui")) end)
+				pcall(function() if gethui then table.insert(roots, gethui()) end end)
+				for _, root in ipairs(roots) do
+					if root then
+						for _, g in ipairs(root:GetChildren()) do
+							if g:IsA("ScreenGui") and g.Name == "MorganHub_FallbackUI" then
+								g.Enabled = true
+							end
+						end
 					end
+				end
+				if v10 and type(v10.ToggleMinimized) == "function" then
+					v10:ToggleMinimized()
+				elseif v9 and type(v9.ToggleMinimized) == "function" then
+					v9:ToggleMinimized()
 				end
 			end)
 		end)
@@ -16501,9 +17267,9 @@ local function MorganMod_WeatherPvP(M)
 		macroStepDelay = math.clamp((tonumber(arg) or 90) / 1000, 0.04, 0.4)
 	end)
 
-	result2:Toggle(ComboMacroSec, "Auto Flash Step Always (Air & Ground)", "Flash Step immediately onto enemy in AIR or on GROUND before combo", true, function(arg)
-		tbl14["Auto Flash Step Always"] = arg
-		tbl14["Auto Air Flash Step"] = arg
+	result2:Toggle(ComboMacroSec, "Auto Flash Step Always (Air & Ground)", "Opt-in: Flash Step onto enemy in AIR or GROUND before combo", false, function(arg)
+		tbl14["Auto Flash Step Always"] = (arg == true)
+		tbl14["Auto Air Flash Step"] = (arg == true)
 	end)
 
 	result2:Toggle(ComboMacroSec, "Auto Combo Macro", "Continuously run Flash Step + Full Combo Macro automatically", false, function(arg)
@@ -18214,7 +18980,7 @@ local function MorganMod_TradeVisual(M)
 		end)
 	end)
 
-	result2:Toggle(PvPExtra, "Chat Branding", "Show Morgan Hub activation message", true, function(v)
+	result2:Toggle(PvPExtra, "Chat Branding", "Show Morgan Hub activation message", false, function(v)
 		if v then
 			pcall(function()
 				game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage", {Text="[Morgan Hub] Activated 😈", Color=Color3.fromRGB(192,120,255), Font=Enum.Font.GothamBold, TextSize=16})
@@ -23107,10 +23873,46 @@ local function MorganMod_WorldBest10(M)
 	local pvpBackstabOrbitOn = false
 	if T.PvP then
 		local PredSec = T.PvP:AddSection("Velocity Prediction & Orbit [M136]", true)
-		result2:Toggle(PredSec, "[M136] Smart PvP Velocity Prediction & Backstab Orbit", "Predict target movement vector & orbit behind nearby enemy's LookVector", false, function(arg)
+		result2:Toggle(PredSec, "[M136] Smart PvP Velocity Prediction & Backstab Orbit", "High-frequency predicted orbit behind nearby non-SafeZone enemy's LookVector", false, function(arg)
 			pvpBackstabOrbitOn = (arg == true)
+			tbl14["PvP Velocity Orbit"] = (arg == true)
 		end)
 	end
+
+	tbl4.__spawn(function()
+		while not v9.Unloaded do
+			if pvpBackstabOrbitOn and not (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"]) then
+				pcall(function()
+					local ch = localPlayer and localPlayer.Character
+					local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+					local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+					if not (hrp and hum and hum.Health > 0) then return end
+					local bestPart, bestD = nil, 450
+					for _, plr in ipairs(Players:GetPlayers()) do
+						if plr ~= localPlayer and plr.Character and not tbl18:IsInSafeZone(plr.Character) then
+							if tbl14["PvP Team Check"] == false or not localPlayer.Team or plr.Team ~= localPlayer.Team or tostring(localPlayer.Team) ~= "Marines" then
+								local pHrp = plr.Character:FindFirstChild("HumanoidRootPart")
+								local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
+								if pHrp and pHum and pHum.Health > 0 then
+									local d = (pHrp.Position - hrp.Position).Magnitude
+									if d < bestD then
+										bestD = d
+										bestPart = pHrp
+									end
+								end
+							end
+						end
+					end
+					if bestPart then
+						local vel = bestPart.AssemblyLinearVelocity or Vector3.new()
+						local pred = bestPart.Position + (vel * 0.12) - (bestPart.CFrame.LookVector * 8.5) + Vector3.new(0, 3.5, 0)
+						tbl18:ExecuteTween(CFrame.lookAt(pred, bestPart.Position + vel * 0.12))
+					end
+				end)
+			end
+			task.wait(0.045)
+		end
+	end)
 
 	-- [M137] Mirage Moon Auto Camera Lock + Trial Door Highlight (MirageV4 Tab)
 	local mirageMoonLockOn = false
@@ -23295,28 +24097,6 @@ local function MorganMod_WorldBest10(M)
 				if antiStunKenOn and hum and ch then
 					if hum.WalkSpeed < 16 then hum.WalkSpeed = 24 end
 					tbl18:FireRemote("KenEvent", true)
-				end
-
-				if pvpBackstabOrbitOn and hrp and Players then
-					local bestPlr, bestD = nil, 250
-					for _, plr in ipairs(Players:GetPlayers()) do
-						if plr ~= localPlayer and plr.Character then
-							local pHrp = plr.Character:FindFirstChild("HumanoidRootPart")
-							local pHum = plr.Character:FindFirstChildOfClass("Humanoid")
-							if pHrp and pHum and pHum.Health > 0 then
-								local d = (pHrp.Position - hrp.Position).Magnitude
-								if d < bestD then
-									bestD = d
-									bestPlr = pHrp
-								end
-							end
-						end
-					end
-					if bestPlr then
-						local vel = bestPlr.AssemblyLinearVelocity or Vector3.new()
-						local pred = bestPlr.Position + (vel * 0.14) - (bestPlr.CFrame.LookVector * 10)
-						tbl18:ExecuteTween(CFrame.new(pred, bestPlr.Position))
-					end
 				end
 
 				if mirageMoonLockOn then
