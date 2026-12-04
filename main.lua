@@ -6414,9 +6414,8 @@ local function MorganInitCore2(M)
 							if isCharFolder then
 								if tbl18.IsInSafeZone and tbl18:IsInSafeZone(v19) then
 									skip = true
-								elseif tbl14["PvP Team Check"] ~= false and localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
-									local cPlr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(v19)
-									if cPlr and cPlr.Team == localPlayer.Team then skip = true end
+								elseif tbl18.IsAllyOrFriendly and tbl18:IsAllyOrFriendly(v19) then
+									skip = true
 								end
 							end
 							if not skip then
@@ -6559,9 +6558,8 @@ local function MorganInitCore2(M)
 							if isCharFolder then
 								if tbl18.IsInSafeZone and tbl18:IsInSafeZone(child) then
 									skip = true
-								elseif tbl14["PvP Team Check"] ~= false and localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
-									local cPlr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(child)
-									if cPlr and cPlr.Team == localPlayer.Team then skip = true end
+								elseif tbl18.IsAllyOrFriendly and tbl18:IsAllyOrFriendly(child) then
+									skip = true
 								end
 							end
 							if not skip then
@@ -6801,11 +6799,8 @@ local function MorganInitCore2(M)
 							if isCharFolder then
 								if tbl18.IsInSafeZone and tbl18:IsInSafeZone(child) then
 									skipChild = true
-								elseif tbl14["PvP Team Check"] ~= false and localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
-									local cPlr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(child)
-									if cPlr and cPlr.Team == localPlayer.Team then
-										skipChild = true
-									end
+								elseif tbl18.IsAllyOrFriendly and tbl18:IsAllyOrFriendly(child) then
+									skipChild = true
 								end
 							end
 							if not skipChild then
@@ -8224,6 +8219,136 @@ local function MorganInitCore2(M)
 					if (child.Position - humanoidRootPart.Position).Magnitude <= radius and humanoid.Health / math.max(humanoid.MaxHealth, 1) >= 0.92 then
 						return true
 					end
+				end
+			end
+		end
+
+		return false
+	end
+
+	-- Shared Blox Fruits Ally / Crew / Team / Friend filter (cached, zero frame lag)
+	local friendCache = {}
+	local allyNameCache = {}
+	local lastAllyScanTick = 0
+
+	local function refreshAllyNameCache()
+		local nowT = tick()
+		if nowT - lastAllyScanTick < 1.5 then return end
+		lastAllyScanTick = nowT
+		local fresh = {}
+		pcall(function()
+			local lpGui = localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui")
+			local main = lpGui and lpGui:FindFirstChild("Main")
+			local alliesGui = main and main:FindFirstChild("Allies")
+			if alliesGui then
+				local cont = alliesGui:FindFirstChild("Container")
+				local allyContainer = (cont and (cont:FindFirstChild("Allies") or cont)) or alliesGui
+				local scroll = allyContainer:FindFirstChild("ScrollingFrame", true) or allyContainer
+				for _, ch in ipairs(scroll:GetChildren()) do
+					if ch:IsA("GuiObject") and ch.Name ~= "Template" and ch.Name ~= "UIListLayout" then
+						local ln = string.lower(tostring(ch.Name))
+						if ln ~= "" then fresh[ln] = true end
+						local lbl = ch:FindFirstChildWhichIsA("TextLabel", true)
+						if lbl and type(lbl.Text) == "string" and lbl.Text ~= "" then
+							fresh[string.lower(lbl.Text)] = true
+						end
+					end
+				end
+			end
+		end)
+		pcall(function()
+			local myAllies = localPlayer:FindFirstChild("Allies") or (localPlayer:FindFirstChild("Data") and localPlayer.Data:FindFirstChild("Allies"))
+			if myAllies then
+				if myAllies:IsA("Folder") or myAllies:IsA("Configuration") then
+					for _, ch in ipairs(myAllies:GetChildren()) do
+						fresh[string.lower(ch.Name)] = true
+						if ch:IsA("StringValue") and ch.Value ~= "" then
+							fresh[string.lower(ch.Value)] = true
+						end
+					end
+				elseif myAllies:IsA("StringValue") and myAllies.Value ~= "" then
+					for token in string.gmatch(myAllies.Value, "[^,%s;]+") do
+						fresh[string.lower(token)] = true
+					end
+				end
+			end
+		end)
+		allyNameCache = fresh
+	end
+
+	local function readCrewTag(plr)
+		if not plr then return "" end
+		local okC, tag = pcall(function()
+			local attr = plr:GetAttribute("Crew") or plr:GetAttribute("CrewName") or plr:GetAttribute("CrewId")
+			if attr ~= nil and tostring(attr) ~= "" and tostring(attr) ~= "0" then
+				return string.lower(tostring(attr))
+			end
+			local data = plr:FindFirstChild("Data")
+			if data then
+				local cv = data:FindFirstChild("Crew") or data:FindFirstChild("CrewName") or data:FindFirstChild("CrewId")
+				if cv and cv:IsA("ValueBase") then
+					local s = tostring(cv.Value or "")
+					if s ~= "" and s ~= "0" and s ~= "None" then return string.lower(s) end
+				end
+			end
+			return ""
+		end)
+		return (okC and tag) or ""
+	end
+
+	tbl18.IsAllyOrFriendly = function(arg, plrOrChar)
+		if not plrOrChar then return false end
+		local plr = plrOrChar
+		if typeof(plrOrChar) == "Instance" and not plrOrChar:IsA("Player") then
+			plr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(plrOrChar)
+		end
+		if not plr or plr == localPlayer then return false end
+
+		-- 1) Same Marine team check
+		if tbl14["PvP Team Check"] ~= false and localPlayer.Team and plr.Team == localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
+			return true
+		end
+
+		-- 2) Blox Fruits In-Game Pirate Allies, Same Crew & Roblox Friends (default ON)
+		if tbl14["PvP Skip Allies"] ~= false then
+			refreshAllyNameCache()
+			local pNameL = string.lower(plr.Name or "")
+			local pDispL = string.lower(plr.DisplayName or "")
+			if (pNameL ~= "" and allyNameCache[pNameL]) or (pDispL ~= "" and allyNameCache[pDispL]) then
+				return true
+			end
+
+			-- Direct Ally attribute check
+			local okA, isAttrAlly = pcall(function()
+				if plr:GetAttribute("Ally") == true or plr:GetAttribute("IsAlly") == true then return true end
+				local ch = plr.Character
+				if ch and (ch:GetAttribute("Ally") == true or ch:FindFirstChild("AllyTag") or ch:FindFirstChild("AllyIndicator")) then
+					return true
+				end
+				return false
+			end)
+			if okA and isAttrAlly then return true end
+
+			-- Same Crew check
+			local myCrew = readCrewTag(localPlayer)
+			if myCrew ~= "" and readCrewTag(plr) == myCrew then
+				return true
+			end
+
+			-- Async-cached Roblox Friend check (never yields inside combat loop)
+			local uid = plr.UserId
+			if uid then
+				local cached = friendCache[uid]
+				if cached == true then
+					return true
+				elseif cached == nil then
+					friendCache[uid] = false
+					task.spawn(function()
+						local okF, isF = pcall(function() return localPlayer:IsFriendsWith(uid) end)
+						if okF then
+							friendCache[uid] = (isF == true)
+						end
+					end)
 				end
 			end
 		end
@@ -16568,12 +16693,8 @@ local function MorganMod_WeatherPvP(M)
 		if not plr or plr == localPlayer then return false end
 		local exp = pvpTempBlacklist[plr]
 		if exp and tick() < exp then return false end
-		if tbl14["PvP Team Check"] ~= false and localPlayer.Team and plr.Team == localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
+		if tbl18.IsAllyOrFriendly and tbl18:IsAllyOrFriendly(plr) then
 			return false
-		end
-		if tbl14["PvP Skip Allies"] then
-			local okFriend, isFriend = pcall(function() return localPlayer:IsFriendsWith(plr.UserId) end)
-			if okFriend and isFriend then return false end
 		end
 		local pData = plr:FindFirstChild("Data")
 		local pLv = pData and pData:FindFirstChild("Level")
@@ -16714,7 +16835,7 @@ local function MorganMod_WeatherPvP(M)
 	tbl14["PvP Team Check"] = (tbl14["PvP Team Check"] ~= false)
 	tbl14["PvP Skip SafeZone"] = (tbl14["PvP Skip SafeZone"] ~= false)
 	tbl14["PvP Auto Enable"] = (tbl14["PvP Auto Enable"] ~= false)
-	tbl14["PvP Skip Allies"] = (tbl14["PvP Skip Allies"] == true)
+	tbl14["PvP Skip Allies"] = (tbl14["PvP Skip Allies"] ~= false)
 	tbl14["PvP Auto Chase"] = (tbl14["PvP Auto Chase"] == true)
 	tbl14["PvP Auto M1"] = (tbl14["PvP Auto M1"] == true)
 	tbl14["PvP Auto Equip"] = (tbl14["PvP Auto Equip"] == true)
@@ -16861,7 +16982,7 @@ local function MorganMod_WeatherPvP(M)
 		tbl14["PvP Team Check"] = arg
 	end)
 
-	result2:Toggle(PvPCombatSec, "Skip Friends / Allies", "Avoid targeting Roblox friends during Bounty Farm", false, function(arg)
+	result2:Toggle(PvPCombatSec, "Skip Friends / Allies / Crew", "Never target Pirate Allies, Crew members, or Roblox friends (default ON)", true, function(arg)
 		tbl14["PvP Skip Allies"] = (arg == true)
 	end)
 
@@ -17267,19 +17388,26 @@ local function MorganMod_WeatherPvP(M)
 		pvpFlyHotkey = tostring(arg or "None")
 	end)
 
-	result2:Toggle(PvPMoveSec, "PvP Speed Boost (WalkSpeed)", "Keep boosted WalkSpeed during PvP fights (resets cleanly when OFF)", false, function(arg)
+	result2:Toggle(PvPMoveSec, "PvP Speed Boost (WalkSpeed)", "Real Blox Fruits running speed boost (works on PC + BlueStacks/Mobile joystick)", false, function(arg)
 		pvpSpeedOn = (arg == true)
 		tbl14["PvP Speed"] = pvpSpeedOn
 		pcall(function()
-			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+			local char = localPlayer.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
 			if hum then
 				if pvpSpeedOn then
 					if hum.WalkSpeed > 0 and hum.WalkSpeed <= 30 then
 						origWalkSpeed = hum.WalkSpeed
 					end
 					hum.WalkSpeed = pvpWalkSpeed
+					if char:GetAttribute("SpeedMultiplier") ~= nil then
+						char:SetAttribute("SpeedMultiplier", math.clamp(pvpWalkSpeed / 16, 1, 15))
+					end
 				else
 					hum.WalkSpeed = origWalkSpeed or 16
+					if char:GetAttribute("SpeedMultiplier") ~= nil then
+						char:SetAttribute("SpeedMultiplier", 1)
+					end
 				end
 			end
 		end)
@@ -17384,7 +17512,7 @@ local function MorganMod_WeatherPvP(M)
 	local rsMove = tbl5.RunService
 	if rsMove then
 		local moveConn
-		moveConn = rsMove.Heartbeat:Connect(function()
+		moveConn = rsMove.Heartbeat:Connect(function(dt)
 			if v9.Unloaded then
 				stopPvPFlyPhysics()
 				if moveConn then moveConn:Disconnect() end
@@ -17402,8 +17530,32 @@ local function MorganMod_WeatherPvP(M)
 					return
 				end
 
-				if pvpSpeedOn and math.abs(hum.WalkSpeed - pvpWalkSpeed) > 0.5 then
-					hum.WalkSpeed = pvpWalkSpeed
+				-- Blox Fruits overrides Humanoid.WalkSpeed, so combine WalkSpeed + SpeedMultiplier + wall-safe CFrame MoveDirection boost
+				if pvpSpeedOn and not pvpFlyOn then
+					local baseWs = math.max(16, origWalkSpeed or 16)
+					if math.abs(hum.WalkSpeed - pvpWalkSpeed) > 0.5 then
+						hum.WalkSpeed = pvpWalkSpeed
+					end
+					if char:GetAttribute("SpeedMultiplier") ~= nil then
+						char:SetAttribute("SpeedMultiplier", math.clamp(pvpWalkSpeed / 16, 1, 15))
+					end
+					local moveDir = hum.MoveDirection
+					if moveDir.Magnitude > 0.05 and pvpWalkSpeed > baseWs then
+						local extraSpeed = (pvpWalkSpeed - baseWs)
+						local stepDist = extraSpeed * math.clamp(tonumber(dt) or 0.016, 0.004, 0.05)
+						local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+						if flatDir.Magnitude > 0.01 then
+							flatDir = flatDir.Unit
+							-- Wall-safe raycast check so speed boost doesn't clip through solid walls
+							local rp = RaycastParams.new()
+							rp.FilterType = Enum.RaycastFilterType.Exclude
+							rp.FilterDescendantsInstances = { char }
+							local hit = tbl5.Workspace and tbl5.Workspace:Raycast(hrp.Position, flatDir * (stepDist + 2.2), rp)
+							if not hit then
+								hrp.CFrame = hrp.CFrame + (flatDir * stepDist)
+							end
+						end
+					end
 				end
 				if pvpJumpOn then
 					if not hum.UseJumpPower then hum.UseJumpPower = true end
@@ -17959,6 +18111,54 @@ local function MorganMod_WeatherPvP(M)
 		end
 	end
 
+	-- Combo Hit & Run (Kaçma & Vurma) state + smart evade helper
+	local comboHitRunOn = false
+	local comboHitRunStandalone = false
+	local comboHitRunMode = "Auto Smart (Ken + Dodge)"
+	local comboEvadeDist = 34
+	local comboReactiveEvadeOn = true
+	local evadeSideFlip = 1
+	local lastComboKenTick = 0
+
+	local function PerformComboEvade(targetPart, myRoot, urgentDodge)
+		if not (targetPart and targetPart.Parent and myRoot and myRoot.Parent) then return end
+		evadeSideFlip = -evadeSideFlip
+		local pred = GetPredictedPosition(targetPart)
+		local toMe = myRoot.Position - pred
+		local flatAway = Vector3.new(toMe.X, 0, toMe.Z)
+		if flatAway.Magnitude < 0.05 then
+			flatAway = -targetPart.CFrame.LookVector
+		else
+			flatAway = flatAway.Unit
+		end
+		local rightVec = Vector3.new(-flatAway.Z, 0, flatAway.X)
+		local distOut = math.clamp(comboEvadeDist, 18, 65)
+		local evadePos = pred + (flatAway * distOut) + Vector3.new(0, 14, 0)
+
+		if urgentDodge or comboHitRunMode == "Sky Hop & Dive" then
+			evadePos = pred + (flatAway * (distOut * 0.7)) + Vector3.new(0, math.max(26, distOut * 0.85), 0)
+		elseif comboHitRunMode == "Side Strafe & Strike" then
+			evadePos = pred + (rightVec * (distOut * evadeSideFlip)) + (flatAway * 10) + Vector3.new(0, 10, 0)
+		elseif comboHitRunMode == "Backstab In & Out" then
+			local backDir = -targetPart.CFrame.LookVector
+			evadePos = pred + (backDir * distOut) + Vector3.new(0, 12, 0)
+		else
+			-- Auto Smart (Ken + Dodge)
+			if tick() - lastComboKenTick >= 1.8 then
+				lastComboKenTick = tick()
+				pcall(function()
+					local remotes = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Remotes")
+					local commE = remotes and remotes:FindFirstChild("CommE")
+					if commE then commE:FireServer("Ken", true) end
+				end)
+			end
+			evadePos = pred + (rightVec * (distOut * 0.8 * evadeSideFlip)) + (flatAway * (distOut * 0.65)) + Vector3.new(0, 18, 0)
+		end
+
+		macroStatusText = urgentDodge and "COUNTER DODGE!" or "EVADING..."
+		tbl18:ExecuteTween(CFrame.lookAt(evadePos, pred))
+	end
+
 	local function RunAirComboMacroBurst(forceRun)
 		if macroRunning and not forceRun then return end
 		local targetPlr, targetPart = GetBestPvPTarget(1200)
@@ -17973,7 +18173,10 @@ local function MorganMod_WeatherPvP(M)
 			end
 			local targetChar = targetPart.Parent
 			local isAir = IsTargetAirborne(targetChar, targetPart)
-			local myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+			local myChar = localPlayer.Character
+			local myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+			local startHp = myHum and myHum.Health or 0
 			tbl18:ActivateHaki()
 			SetAim(targetPart, GetPredictedPosition(targetPart))
 
@@ -17991,14 +18194,29 @@ local function MorganMod_WeatherPvP(M)
 			local sequence = ComboPresets[selectedComboPreset] or ComboPresets["Fruit -> Sword -> Melee (Balanced)"]
 			for _, step in ipairs(sequence) do
 				if not targetPart or not targetPart.Parent or v9.Unloaded then break end
-				myRoot = localPlayer.Character and localPlayer.Character:FindFirstChild("HumanoidRootPart")
+				myChar = localPlayer.Character
+				myHum = myChar and myChar:FindFirstChildOfClass("Humanoid")
+				myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+
+				-- Reactive counter-dodge if enemy hits us mid-combo
+				if comboHitRunOn and comboReactiveEvadeOn and myHum and myRoot and startHp > 0 and (startHp - myHum.Health) >= 25 then
+					startHp = myHum.Health
+					PerformComboEvade(targetPart, myRoot, true)
+					task.wait(0.22)
+					if not targetPart or not targetPart.Parent or v9.Unloaded then break end
+					PerformAirFlashStepSafe(targetPart, myRoot)
+					task.wait(0.04)
+				elseif myHum then
+					startHp = myHum.Health
+				end
+
 				if myRoot and (tbl14["Auto Flash Step Always"] or (tbl14["Auto Air Flash Step"] and IsTargetAirborne(targetChar, targetPart))) then
 					if (myRoot.Position - targetPart.Position).Magnitude > 18 then
 						PerformAirFlashStepSafe(targetPart, myRoot)
 					end
 				end
 
-				macroStatusText = step.tip .. " MACRO"
+				macroStatusText = step.tip .. " STRIKE"
 				tbl18:EquipToolByTip(step.tip)
 				task.wait(0.065)
 				for _, key in ipairs(step.keys) do
@@ -18012,6 +18230,12 @@ local function MorganMod_WeatherPvP(M)
 				if step.m1 then
 					SetAim(targetPart, GetPredictedPosition(targetPart))
 					tbl18:ExecuteBladeHits()
+				end
+
+				-- Hit & Run evade gap after landing each weapon's burst
+				if comboHitRunOn and myRoot and targetPart and targetPart.Parent then
+					PerformComboEvade(targetPart, myRoot, false)
+					task.wait(0.18)
 				end
 			end
 			macroStatusText = "READY"
@@ -18358,6 +18582,72 @@ local function MorganMod_WeatherPvP(M)
 
 	result2:Dropdown(ComboMacroSec, "Macro Step Delay (ms)", "Speed between combo skill casts", false, { "60", "90", "120", "160", "220" }, { "90" }, function(arg)
 		macroStepDelay = math.clamp((tonumber(arg) or 90) / 1000, 0.04, 0.4)
+	end)
+
+	result2:Toggle(ComboMacroSec, "Combo Hit & Run (Kaçma & Vurma)", "Evade/strafe out between combo skills & dodge enemy counter-attacks", false, function(arg)
+		comboHitRunOn = (arg == true)
+		tbl14["Combo Hit And Run"] = comboHitRunOn
+		if not comboHitRunOn and not comboHitRunStandalone then
+			tbl18:StopTween(false)
+		end
+	end)
+
+	result2:Dropdown(ComboMacroSec, "Hit & Run Evade Style", "Choose how you dodge between strikes", false, { "Auto Smart (Ken + Dodge)", "Side Strafe & Strike", "Sky Hop & Dive", "Backstab In & Out" }, { "Auto Smart (Ken + Dodge)" }, function(arg)
+		comboHitRunMode = tostring(arg or "Auto Smart (Ken + Dodge)")
+	end)
+
+	result2:Slider(ComboMacroSec, "Hit & Run Evade Distance", "How far to dash out when evading (18 - 65 studs)", 18, 65, 34, function(val)
+		comboEvadeDist = math.clamp(tonumber(val) or 34, 18, 65)
+	end)
+
+	result2:Toggle(ComboMacroSec, "Reactive Counter-Dodge (On Hit)", "Instantly sky-dodge & pulse Ken if enemy hits you mid-combo", true, function(arg)
+		comboReactiveEvadeOn = (arg == true)
+	end)
+
+	result2:Toggle(ComboMacroSec, "Standalone Hit & Run Loop (PvP)", "Auto weave in to strike & evade back out around nearest enemy even outside macro", false, function(arg)
+		comboHitRunStandalone = (arg == true)
+		tbl14["Standalone Hit And Run"] = comboHitRunStandalone
+		if not comboHitRunStandalone then
+			tbl18:StopTween(false)
+		end
+	end)
+
+	tbl4.__spawn(function()
+		local lastStandHp = 0
+		local phaseStrike = true
+		while not v9.Unloaded do
+			if comboHitRunStandalone and not macroRunning then
+				pcall(function()
+					local ch = localPlayer.Character
+					local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+					local hrp = ch and ch:FindFirstChild("HumanoidRootPart")
+					if not (ch and hum and hrp and hum.Health > 0) then
+						lastStandHp = 0
+						return
+					end
+					local _, tPart = GetBestPvPTarget(450)
+					if not tPart or not tPart.Parent then return end
+
+					local pred = GetPredictedPosition(tPart)
+					SetAim(tPart, pred)
+					local tookHit = comboReactiveEvadeOn and lastStandHp > 0 and (lastStandHp - hum.Health) >= 25
+					lastStandHp = hum.Health
+
+					if tookHit or not phaseStrike then
+						PerformComboEvade(tPart, hrp, tookHit)
+						phaseStrike = true
+						task.wait(0.32)
+					else
+						local strikePos = pred - (tPart.CFrame.LookVector * 8.5) + Vector3.new(0, 3, 0)
+						macroStatusText = "STRIKE IN!"
+						tbl18:ExecuteTween(CFrame.lookAt(strikePos, pred))
+						phaseStrike = false
+						task.wait(0.28)
+					end
+				end)
+			end
+			task.wait(0.08)
+		end
 	end)
 
 	result2:Toggle(ComboMacroSec, "Auto Flash Step Always (Air & Ground)", "Opt-in: Flash Step onto enemy in AIR or GROUND before combo", false, function(arg)
