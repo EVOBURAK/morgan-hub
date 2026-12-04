@@ -17020,6 +17020,272 @@ local function MorganMod_WeatherPvP(M)
 		end, 0.06)
 	end)
 
+	-- 3B) PvP MOVEMENT (FLY, SPEED, HIGH JUMP & INFINITE JUMP — PC + BLUESTACKS/MOBILE)
+	do
+	local PvPMoveSec = v19:AddSection("PvP Movement (Fly, Speed & Jump)", true)
+	local pvpFlyOn = false
+	local pvpFlySpeed = 110
+	local pvpFlyHotkey = "None"
+	local pvpSpeedOn = false
+	local pvpWalkSpeed = 65
+	local pvpJumpOn = false
+	local pvpJumpPower = 120
+	local pvpInfJumpOn = false
+	local origWalkSpeed = 16
+	local origJumpPower = 50
+	local flyBV, flyBG = nil, nil
+
+	local function stopPvPFlyPhysics()
+		pcall(function()
+			if flyBV and flyBV.Parent then flyBV:Destroy() end
+			if flyBG and flyBG.Parent then flyBG:Destroy() end
+		end)
+		flyBV, flyBG = nil, nil
+		pcall(function()
+			local char = localPlayer and localPlayer.Character
+			local hrp = char and char:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				local oldBV = hrp:FindFirstChild("MorganPvP_FlyBV")
+				if oldBV then oldBV:Destroy() end
+				local oldBG = hrp:FindFirstChild("MorganPvP_FlyBG")
+				if oldBG then oldBG:Destroy() end
+			end
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hum.PlatformStand = false
+			end
+		end)
+	end
+
+	local function ensurePvPFlyPhysics(hrp)
+		if not hrp or not hrp.Parent then return nil, nil end
+		local bv = hrp:FindFirstChild("MorganPvP_FlyBV")
+		if not bv then
+			bv = Instance.new("BodyVelocity")
+			bv.Name = "MorganPvP_FlyBV"
+			bv.MaxForce = Vector3.new(9e5, 9e5, 9e5)
+			bv.P = 12500
+			bv.Velocity = Vector3.zero
+			bv.Parent = hrp
+		end
+		local bg = hrp:FindFirstChild("MorganPvP_FlyBG")
+		if not bg then
+			bg = Instance.new("BodyGyro")
+			bg.Name = "MorganPvP_FlyBG"
+			bg.MaxTorque = Vector3.new(9e5, 9e5, 9e5)
+			bg.P = 25000
+			bg.D = 500
+			bg.CFrame = hrp.CFrame
+			bg.Parent = hrp
+		end
+		flyBV, flyBG = bv, bg
+		return bv, bg
+	end
+
+	result2:Toggle(PvPMoveSec, "PvP Fly (PC + Mobile / BlueStacks)", "Fly smoothly with WASD/Space/Ctrl or mobile joystick + Jump button", false, function(arg)
+		pvpFlyOn = (arg == true)
+		tbl14["PvP Fly"] = pvpFlyOn
+		if not pvpFlyOn then
+			stopPvPFlyPhysics()
+		end
+	end)
+
+	result2:Slider(PvPMoveSec, "PvP Fly Speed", "Adjust PvP flight speed (30 - 350)", 30, 350, 110, function(val)
+		pvpFlySpeed = math.clamp(tonumber(val) or 110, 30, 350)
+	end)
+
+	result2:Dropdown(PvPMoveSec, "PvP Fly Hotkey", "Optional keyboard shortcut to toggle PvP Fly mid-fight", false, { "None", "N", "B", "H", "J", "K" }, { "None" }, function(arg)
+		pvpFlyHotkey = tostring(arg or "None")
+	end)
+
+	result2:Toggle(PvPMoveSec, "PvP Speed Boost (WalkSpeed)", "Keep boosted WalkSpeed during PvP fights (resets cleanly when OFF)", false, function(arg)
+		pvpSpeedOn = (arg == true)
+		tbl14["PvP Speed"] = pvpSpeedOn
+		pcall(function()
+			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				if pvpSpeedOn then
+					if hum.WalkSpeed > 0 and hum.WalkSpeed <= 30 then
+						origWalkSpeed = hum.WalkSpeed
+					end
+					hum.WalkSpeed = pvpWalkSpeed
+				else
+					hum.WalkSpeed = origWalkSpeed or 16
+				end
+			end
+		end)
+	end)
+
+	result2:Slider(PvPMoveSec, "PvP WalkSpeed", "Adjust PvP running speed (16 - 250)", 16, 250, 65, function(val)
+		pvpWalkSpeed = math.clamp(tonumber(val) or 65, 16, 250)
+		if pvpSpeedOn then
+			pcall(function()
+				local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if hum then hum.WalkSpeed = pvpWalkSpeed end
+			end)
+		end
+	end)
+
+	result2:Toggle(PvPMoveSec, "PvP High Jump (JumpPower)", "Boost jump height for dodging & air combos in PvP", false, function(arg)
+		pvpJumpOn = (arg == true)
+		tbl14["PvP Jump"] = pvpJumpOn
+		pcall(function()
+			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hum.UseJumpPower = true
+				if pvpJumpOn then
+					if hum.JumpPower > 0 and hum.JumpPower <= 75 then
+						origJumpPower = hum.JumpPower
+					end
+					hum.JumpPower = pvpJumpPower
+				else
+					hum.JumpPower = origJumpPower or 50
+				end
+			end
+		end)
+	end)
+
+	result2:Slider(PvPMoveSec, "PvP JumpPower", "Adjust PvP jump power (50 - 300)", 50, 300, 120, function(val)
+		pvpJumpPower = math.clamp(tonumber(val) or 120, 50, 300)
+		if pvpJumpOn then
+			pcall(function()
+				local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if hum then
+					hum.UseJumpPower = true
+					hum.JumpPower = pvpJumpPower
+				end
+			end)
+		end
+	end)
+
+	result2:Toggle(PvPMoveSec, "PvP Infinite Jump (Air Jump)", "Jump repeatedly in mid-air on Spacebar or mobile Jump button", false, function(arg)
+		pvpInfJumpOn = (arg == true)
+		tbl14["PvP Inf Jump"] = pvpInfJumpOn
+	end)
+
+	result2:Button(PvPMoveSec, "Reset PvP Movement (Normal Physics)", "Stop Fly and restore normal WalkSpeed & JumpPower immediately", function()
+		pvpFlyOn = false
+		pvpSpeedOn = false
+		pvpJumpOn = false
+		pvpInfJumpOn = false
+		tbl14["PvP Fly"] = false
+		tbl14["PvP Speed"] = false
+		tbl14["PvP Jump"] = false
+		tbl14["PvP Inf Jump"] = false
+		stopPvPFlyPhysics()
+		pcall(function()
+			local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+			if hum then
+				hum.WalkSpeed = origWalkSpeed or 16
+				hum.UseJumpPower = true
+				hum.JumpPower = origJumpPower or 50
+			end
+		end)
+		v9:SetNotification({ "Morgan PvP", "Movement Reset", "Fly stopped; WalkSpeed & JumpPower restored.", 2.5, 0.5 })
+	end)
+
+	local uisMove = tbl5.UserInputService
+	if uisMove then
+		uisMove.JumpRequest:Connect(function()
+			if v9.Unloaded or not pvpInfJumpOn or pvpFlyOn then return end
+			pcall(function()
+				local hum = localPlayer.Character and localPlayer.Character:FindFirstChildOfClass("Humanoid")
+				if hum and hum.Health > 0 then
+					hum:ChangeState(Enum.HumanoidStateType.Jumping)
+				end
+			end)
+		end)
+
+		uisMove.InputBegan:Connect(function(inp, gpe)
+			if gpe or v9.Unloaded then return end
+			if pvpFlyHotkey ~= "None" then
+				local kc = Enum.KeyCode[pvpFlyHotkey]
+				if kc and inp.KeyCode == kc then
+					pvpFlyOn = not pvpFlyOn
+					tbl14["PvP Fly"] = pvpFlyOn
+					if not pvpFlyOn then
+						stopPvPFlyPhysics()
+					end
+					v9:SetNotification({ "Morgan PvP • Fly", pvpFlyOn and "Fly Enabled" or "Fly Disabled", "Speed: " .. tostring(pvpFlySpeed), 1.8, 0.5 })
+				end
+			end
+		end)
+	end
+
+	local rsMove = tbl5.RunService
+	if rsMove then
+		local moveConn
+		moveConn = rsMove.Heartbeat:Connect(function()
+			if v9.Unloaded then
+				stopPvPFlyPhysics()
+				if moveConn then moveConn:Disconnect() end
+				return
+			end
+			if not (pvpFlyOn or pvpSpeedOn or pvpJumpOn) then
+				return
+			end
+			pcall(function()
+				local char = localPlayer and localPlayer.Character
+				local hum = char and char:FindFirstChildOfClass("Humanoid")
+				local hrp = char and char:FindFirstChild("HumanoidRootPart")
+				if not (char and hum and hrp and hum.Health > 0) then
+					if flyBV or flyBG then stopPvPFlyPhysics() end
+					return
+				end
+
+				if pvpSpeedOn and math.abs(hum.WalkSpeed - pvpWalkSpeed) > 0.5 then
+					hum.WalkSpeed = pvpWalkSpeed
+				end
+				if pvpJumpOn then
+					if not hum.UseJumpPower then hum.UseJumpPower = true end
+					if math.abs(hum.JumpPower - pvpJumpPower) > 0.5 then
+						hum.JumpPower = pvpJumpPower
+					end
+				end
+
+				if pvpFlyOn then
+					local cam = tbl5.Workspace and tbl5.Workspace.CurrentCamera
+					if not cam then return end
+					local bv, bg = ensurePvPFlyPhysics(hrp)
+					if not (bv and bg) then return end
+
+					local moveVec = Vector3.zero
+					local camCF = cam.CFrame
+					if uisMove then
+						if uisMove:IsKeyDown(Enum.KeyCode.W) then moveVec += camCF.LookVector end
+						if uisMove:IsKeyDown(Enum.KeyCode.S) then moveVec -= camCF.LookVector end
+						if uisMove:IsKeyDown(Enum.KeyCode.D) then moveVec += camCF.RightVector end
+						if uisMove:IsKeyDown(Enum.KeyCode.A) then moveVec -= camCF.RightVector end
+						if uisMove:IsKeyDown(Enum.KeyCode.Space) or uisMove:IsKeyDown(Enum.KeyCode.E) then moveVec += Vector3.new(0, 1, 0) end
+						if uisMove:IsKeyDown(Enum.KeyCode.LeftControl) or uisMove:IsKeyDown(Enum.KeyCode.LeftShift) or uisMove:IsKeyDown(Enum.KeyCode.Q) then moveVec -= Vector3.new(0, 1, 0) end
+					end
+					-- Mobile / BlueStacks thumbstick fallback via Humanoid.MoveDirection
+					if moveVec.Magnitude < 0.05 and hum.MoveDirection.Magnitude > 0.05 then
+						local flatLook = Vector3.new(camCF.LookVector.X, 0, camCF.LookVector.Z)
+						local flatRight = Vector3.new(camCF.RightVector.X, 0, camCF.RightVector.Z)
+						if flatLook.Magnitude > 0.01 then flatLook = flatLook.Unit end
+						if flatRight.Magnitude > 0.01 then flatRight = flatRight.Unit end
+						local fwdAmt = hum.MoveDirection:Dot(flatLook)
+						local rightAmt = hum.MoveDirection:Dot(flatRight)
+						moveVec = (camCF.LookVector * fwdAmt) + (camCF.RightVector * rightAmt)
+					end
+					if hum.Jump then
+						moveVec += Vector3.new(0, 1, 0)
+					end
+
+					if moveVec.Magnitude > 0.01 then
+						bv.Velocity = moveVec.Unit * pvpFlySpeed
+					else
+						bv.Velocity = Vector3.zero
+					end
+					bg.CFrame = camCF
+					hum.PlatformStand = true
+				end
+			end)
+		end)
+	end
+	end
+
 	-- 4) DRAGON STORM OVERDRIVE (Overhauled Rapid-Fire, Multi-Hit & SeaBeast Lock)
 	do
 	local DragonStormSec = T.Combo:AddSection("Dragon Storm Overdrive", true)
