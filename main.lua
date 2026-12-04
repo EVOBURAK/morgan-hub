@@ -1689,34 +1689,71 @@ local function MorganCreateFallbackLib()
 			applyMinimizedState(not minimized)
 		end)
 
-		local dragging, dragStart, startPxX, startPxY = false, nil, 0, 0
-		header.InputBegan:Connect(function(inp)
-			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-				dragging = true
-				dragStart = inp.Position
-				local cam = workspace.CurrentCamera
-				local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-				startPxX = main.Position.X.Scale * vp.X + main.Position.X.Offset
-				startPxY = main.Position.Y.Scale * vp.Y + main.Position.Y.Offset
+		-- Reliable window dragging (mouse + touch, Studio + executor)
+		-- Frame.Active is important: without it, a Frame may not receive InputBegan.
+		header.Active = true
+		local dragging = false
+		local dragStart = nil
+		local dragTouchInput = nil
+		local startPxX, startPxY = 0, 0
+
+		local function beginWindowDrag(inp)
+			if inp.UserInputType ~= Enum.UserInputType.MouseButton1
+				and inp.UserInputType ~= Enum.UserInputType.Touch then
+				return
 			end
-		end)
+
+			dragging = true
+			dragStart = inp.Position
+			dragTouchInput = (inp.UserInputType == Enum.UserInputType.Touch) and inp or nil
+
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			startPxX = main.Position.X.Scale * vp.X + main.Position.X.Offset
+			startPxY = main.Position.Y.Scale * vp.Y + main.Position.Y.Offset
+
+			-- End the drag from the initiating input itself; this avoids stuck dragging.
+			inp.Changed:Connect(function()
+				if inp.UserInputState == Enum.UserInputState.End then
+					dragging = false
+					dragTouchInput = nil
+				end
+			end)
+		end
+
+		-- Bind the header and its non-button contents so the title/logo area works too.
+		for _, dragTarget in ipairs({ header, logoFrame, logoImg, titleLbl, subLbl, headerLine }) do
+			if dragTarget then
+				dragTarget.InputBegan:Connect(beginWindowDrag)
+			end
+		end
+
 		UserInputService.InputChanged:Connect(function(inp)
-			if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-				local delta = inp.Position - dragStart
-				local cam = workspace.CurrentCamera
-				local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-				local scaleObj = main:FindFirstChild("MorganResponsiveScale")
-				local sc = (scaleObj and scaleObj.Scale) or 1
-				local curW = (minimized and MIN_W or FULL_W) * sc
-				local curH = (minimized and MIN_H or FULL_H) * sc
-				local nx = math.clamp(startPxX + delta.X, 8, math.max(8, vp.X - curW - 8))
-				local ny = math.clamp(startPxY + delta.Y, 8, math.max(8, vp.Y - curH - 8))
-				main.Position = UDim2.fromOffset(math.floor(nx), math.floor(ny))
-			end
+			if not dragging or not dragStart then return end
+
+			local isMouseMove = inp.UserInputType == Enum.UserInputType.MouseMovement
+			local isActiveTouch = dragTouchInput ~= nil
+				and inp.UserInputType == Enum.UserInputType.Touch
+				and inp == dragTouchInput
+			if not isMouseMove and not isActiveTouch then return end
+
+			local delta = inp.Position - dragStart
+			local cam = workspace.CurrentCamera
+			local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+			local scaleObj = main:FindFirstChild("MorganResponsiveScale")
+			local sc = (scaleObj and scaleObj.Scale) or 1
+			local curW = (minimized and MIN_W or FULL_W) * sc
+			local curH = (minimized and MIN_H or FULL_H) * sc
+			local nx = math.clamp(startPxX + delta.X, 8, math.max(8, vp.X - curW - 8))
+			local ny = math.clamp(startPxY + delta.Y, 8, math.max(8, vp.Y - curH - 8))
+			main.Position = UDim2.fromOffset(math.floor(nx), math.floor(ny))
 		end)
+
 		UserInputService.InputEnded:Connect(function(inp)
-			if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			if inp.UserInputType == Enum.UserInputType.MouseButton1
+				or (dragTouchInput ~= nil and inp == dragTouchInput) then
 				dragging = false
+				dragTouchInput = nil
 			end
 		end)
 
