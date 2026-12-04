@@ -18989,6 +18989,350 @@ local function MorganMod_TradeVisual(M)
 	end)
 	end
 
+	-- ============================================================
+	-- BLOX FRUITS OLD UI / NEW UI OVERHAUL MODULE (CLIENT VISUAL)
+	-- ============================================================
+	do
+		local uiTargetTab = (M.T and (M.T.Visuals or M.T.Settings or M.T.Misc)) or M.v18
+		if uiTargetTab then
+			local BfUiSec = uiTargetTab:AddSection("Blox Fruits UI Styler (Old UI & New UI)", true)
+			local bfUiBackup = setmetatable({}, { __mode = "k" })
+			local bfUiMode = "Default" -- "Default" | "Old" | "New"
+			local bfNewPaletteName = "Modern Glass (Violet)"
+			local bfUiReapplyConn = nil
+
+			local NEW_UI_PALETTES = {
+				["Modern Glass (Violet)"] = {
+					panel = Color3.fromRGB(14, 11, 28),
+					panelAlt = Color3.fromRGB(22, 16, 44),
+					stroke = Color3.fromRGB(168, 85, 247),
+					hp = Color3.fromRGB(16, 230, 156),
+					energy = Color3.fromRGB(56, 189, 248),
+					beli = Color3.fromRGB(253, 224, 71),
+					frag = Color3.fromRGB(232, 121, 249),
+					level = Color3.fromRGB(244, 240, 255),
+					text = Color3.fromRGB(244, 242, 255),
+				},
+				["Cyber Cyan"] = {
+					panel = Color3.fromRGB(9, 18, 30),
+					panelAlt = Color3.fromRGB(14, 29, 46),
+					stroke = Color3.fromRGB(34, 211, 238),
+					hp = Color3.fromRGB(34, 255, 178),
+					energy = Color3.fromRGB(56, 189, 248),
+					beli = Color3.fromRGB(250, 204, 21),
+					frag = Color3.fromRGB(192, 132, 252),
+					level = Color3.fromRGB(224, 247, 255),
+					text = Color3.fromRGB(232, 248, 255),
+				},
+				["Crimson Neon"] = {
+					panel = Color3.fromRGB(26, 10, 18),
+					panelAlt = Color3.fromRGB(40, 14, 26),
+					stroke = Color3.fromRGB(244, 63, 94),
+					hp = Color3.fromRGB(52, 211, 153),
+					energy = Color3.fromRGB(96, 165, 250),
+					beli = Color3.fromRGB(253, 224, 71),
+					frag = Color3.fromRGB(251, 113, 133),
+					level = Color3.fromRGB(255, 235, 240),
+					text = Color3.fromRGB(255, 240, 244),
+				},
+			}
+
+			local function BackupGuiObject(inst)
+				if not inst or bfUiBackup[inst] then return end
+				local snap = {}
+				pcall(function()
+					if inst:IsA("GuiObject") then
+						snap.BackgroundColor3 = inst.BackgroundColor3
+						snap.BackgroundTransparency = inst.BackgroundTransparency
+						snap.BorderSizePixel = inst.BorderSizePixel
+						snap.BorderColor3 = inst.BorderColor3
+					end
+					if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then
+						snap.Font = inst.Font
+						snap.TextColor3 = inst.TextColor3
+						snap.TextStrokeTransparency = inst.TextStrokeTransparency
+						snap.TextStrokeColor3 = inst.TextStrokeColor3
+					end
+					if inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
+						snap.ImageColor3 = inst.ImageColor3
+						snap.ImageTransparency = inst.ImageTransparency
+					end
+					if inst:IsA("UICorner") then
+						snap.CornerRadius = inst.CornerRadius
+					end
+					if inst:IsA("UIStroke") then
+						snap.Color = inst.Color
+						snap.Thickness = inst.Thickness
+						snap.Transparency = inst.Transparency
+						snap.Enabled = inst.Enabled
+					end
+				end)
+				bfUiBackup[inst] = snap
+			end
+
+			local function SetCustomStroke(parent, color, thickness, transparency)
+				if not parent or not parent:IsA("GuiObject") then return end
+				local st = parent:FindFirstChild("MorganBfUi_Stroke")
+				if not st then
+					st = Instance.new("UIStroke")
+					st.Name = "MorganBfUi_Stroke"
+					st.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+					st.Parent = parent
+				end
+				st.Color = color
+				st.Thickness = thickness
+				st.Transparency = transparency
+				st.Enabled = true
+			end
+
+			local function SetCustomCorner(parent, px)
+				if not parent or not parent:IsA("GuiObject") then return end
+				local existing = parent:FindFirstChildOfClass("UICorner")
+				if existing and existing.Name ~= "MorganBfUi_Corner" then
+					BackupGuiObject(existing)
+					existing.CornerRadius = UDim.new(0, px)
+					return
+				end
+				local c = parent:FindFirstChild("MorganBfUi_Corner")
+				if not c then
+					c = Instance.new("UICorner")
+					c.Name = "MorganBfUi_Corner"
+					c.Parent = parent
+				end
+				c.CornerRadius = UDim.new(0, px)
+			end
+
+			local function RestoreBloxFruitsUI()
+				bfUiMode = "Default"
+				local pg = playerGui or (localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"))
+				local main = pg and pg:FindFirstChild("Main")
+				if main then
+					for _, desc in ipairs(main:GetDescendants()) do
+						if desc.Name == "MorganBfUi_Stroke" or desc.Name == "MorganBfUi_Corner" then
+							pcall(function() desc:Destroy() end)
+						elseif bfUiBackup[desc] then
+							local snap = bfUiBackup[desc]
+							pcall(function()
+								for k, val in pairs(snap) do
+									desc[k] = val
+								end
+							end)
+						end
+					end
+				end
+				bfUiBackup = setmetatable({}, { __mode = "k" })
+				tbl14["BF Old UI"] = false
+				tbl14["BF New UI"] = false
+			end
+
+			local function ApplyBloxFruitsUIStyle(mode)
+				local pg = playerGui or (localPlayer and localPlayer:FindFirstChildOfClass("PlayerGui"))
+				local main = pg and pg:FindFirstChild("Main")
+				if not main then return end
+
+				if mode == "Default" then
+					RestoreBloxFruitsUI()
+					return
+				end
+
+				bfUiMode = mode
+				local isOld = (mode == "Old")
+				local pal = NEW_UI_PALETTES[bfNewPaletteName] or NEW_UI_PALETTES["Modern Glass (Violet)"]
+				local cornerPx = isOld and 1 or 10
+				local panelCol = isOld and Color3.fromRGB(28, 28, 34) or pal.panel
+				local panelAlt = isOld and Color3.fromRGB(40, 40, 48) or pal.panelAlt
+				local strokeCol = isOld and Color3.fromRGB(245, 224, 145) or pal.stroke
+				local strokeThick = isOld and 1.8 or 1.35
+				local strokeTrans = isOld and 0.12 or 0.28
+				local fontMain = isOld and Enum.Font.SourceSansBold or Enum.Font.GothamBold
+				local fontTitle = isOld and Enum.Font.SourceSansBold or Enum.Font.GothamBlack
+
+				local targetNames = {
+					"HP", "Health", "Energy", "Level", "Beli", "Fragments", "MenuButton",
+					"Compass", "CrewButton", "Settings", "Skills", "Quest", "SafeZone",
+					"RaceEnergy", "HomeButton", "Stats", "Shop", "Inventory", "FruitShop",
+					"AlliesButton", "Code", "Mute", "PVP", "PvpDisabled", "Dialogue"
+				}
+
+				local function styleNode(root)
+					if not root then return end
+					local rName = string.lower(root.Name)
+					for _, obj in ipairs(root:GetDescendants()) do
+						pcall(function()
+							if obj.Name == "MorganBfUi_Stroke" or obj.Name == "MorganBfUi_Corner" then return end
+							local nm = string.lower(obj.Name)
+							if obj:IsA("Frame") or obj:IsA("ScrollingFrame") then
+								if obj.BackgroundTransparency < 0.96 then
+									BackupGuiObject(obj)
+									if string.find(nm, "health", 1, true) or string.find(rName, "hp", 1, true) and (string.find(nm, "bar", 1, true) or string.find(nm, "fill", 1, true) or nm == "health") then
+										obj.BackgroundColor3 = isOld and Color3.fromRGB(46, 204, 113) or pal.hp
+									elseif string.find(rName, "energy", 1, true) and (string.find(nm, "bar", 1, true) or string.find(nm, "fill", 1, true) or nm == "energy") then
+										obj.BackgroundColor3 = isOld and Color3.fromRGB(52, 152, 219) or pal.energy
+									elseif string.find(nm, "cooldown", 1, true) then
+										obj.BackgroundColor3 = isOld and Color3.fromRGB(15, 15, 18) or Color3.fromRGB(10, 6, 22)
+									elseif string.find(nm, "container", 1, true) or string.find(nm, "frame", 1, true) or string.find(nm, "background", 1, true) or nm == "bg" then
+										obj.BackgroundColor3 = panelCol
+										obj.BackgroundTransparency = isOld and 0.14 or 0.18
+										SetCustomCorner(obj, cornerPx)
+										SetCustomStroke(obj, strokeCol, strokeThick, strokeTrans)
+									else
+										obj.BackgroundColor3 = panelAlt
+										SetCustomCorner(obj, isOld and 1 or 8)
+									end
+								end
+							elseif obj:IsA("TextButton") then
+								BackupGuiObject(obj)
+								obj.Font = fontMain
+								obj.TextStrokeTransparency = isOld and 0.15 or 0.72
+								obj.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+								if obj.BackgroundTransparency < 0.92 then
+									obj.BackgroundColor3 = panelAlt
+									obj.BackgroundTransparency = isOld and 0.1 or 0.16
+									SetCustomCorner(obj, isOld and 1 or 9)
+									SetCustomStroke(obj, strokeCol, isOld and 1.6 or 1.15, isOld and 0.18 or 0.35)
+								end
+							elseif obj:IsA("TextLabel") or obj:IsA("TextBox") then
+								BackupGuiObject(obj)
+								obj.Font = (string.find(nm, "title", 1, true) or string.find(rName, "level", 1, true)) and fontTitle or fontMain
+								obj.TextStrokeTransparency = isOld and 0.12 or 0.68
+								obj.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+								if string.find(rName, "beli", 1, true) then
+									obj.TextColor3 = isOld and Color3.fromRGB(255, 215, 0) or pal.beli
+								elseif string.find(rName, "frag", 1, true) then
+									obj.TextColor3 = isOld and Color3.fromRGB(214, 112, 255) or pal.frag
+								elseif string.find(rName, "level", 1, true) then
+									obj.TextColor3 = isOld and Color3.fromRGB(255, 232, 125) or pal.level
+								end
+							elseif obj:IsA("UICorner") then
+								BackupGuiObject(obj)
+								obj.CornerRadius = UDim.new(0, cornerPx)
+							elseif obj:IsA("UIStroke") then
+								BackupGuiObject(obj)
+								obj.Color = strokeCol
+								obj.Thickness = strokeThick
+								obj.Transparency = strokeTrans
+							end
+						end)
+					end
+					pcall(function()
+						if root:IsA("GuiObject") and root.BackgroundTransparency < 0.94 then
+							BackupGuiObject(root)
+							root.BackgroundColor3 = panelCol
+							root.BackgroundTransparency = isOld and 0.12 or 0.16
+							SetCustomCorner(root, cornerPx)
+							SetCustomStroke(root, strokeCol, strokeThick, strokeTrans)
+						elseif root:IsA("TextLabel") or root:IsA("TextButton") then
+							BackupGuiObject(root)
+							root.Font = fontTitle
+							root.TextStrokeTransparency = isOld and 0.12 or 0.65
+						end
+					end)
+				end
+
+				for _, name in ipairs(targetNames) do
+					local node = main:FindFirstChild(name)
+					if node then
+						styleNode(node)
+					end
+				end
+
+				-- Specifically ensure Health / Energy bars & Beli / Level labels on root of Main are styled
+				for _, child in ipairs(main:GetChildren()) do
+					local cn = string.lower(child.Name)
+					if string.find(cn, "skill", 1, true) or string.find(cn, "quest", 1, true) or string.find(cn, "bar", 1, true) then
+						styleNode(child)
+					end
+				end
+
+				if bfUiReapplyConn then
+					pcall(function() bfUiReapplyConn:Disconnect() end)
+					bfUiReapplyConn = nil
+				end
+				local skillsFolder = main:FindFirstChild("Skills")
+				if skillsFolder then
+					bfUiReapplyConn = skillsFolder.ChildAdded:Connect(function(ch)
+						if bfUiMode == "Old" or bfUiMode == "New" then
+							task.defer(function()
+								if bfUiMode == "Old" or bfUiMode == "New" then
+									styleNode(ch)
+								end
+							end)
+						end
+					end)
+				end
+			end
+
+			tbl18.ApplyBloxFruitsUIStyle = function(arg, mode)
+				ApplyBloxFruitsUIStyle(mode)
+			end
+			tbl18.RestoreBloxFruitsUI = function()
+				RestoreBloxFruitsUI()
+			end
+
+			result2:Dropdown(BfUiSec, "New UI Accent Palette", "Color theme used when Blox Fruits New UI Mode is active", false, {
+				"Modern Glass (Violet)",
+				"Cyber Cyan",
+				"Crimson Neon",
+			}, { "Modern Glass (Violet)" }, function(arg)
+				bfNewPaletteName = tostring(arg or "Modern Glass (Violet)")
+				if bfUiMode == "New" then
+					ApplyBloxFruitsUIStyle("New")
+				end
+			end)
+
+			result2:Toggle(BfUiSec, "Blox Fruits Old UI Mode (Classic U14-U17)", "Sharp classic dark HUD, lime HP, sky Energy, gold Beli & retro skill boxes", false, function(arg)
+				tbl14["BF Old UI"] = (arg == true)
+				if arg then
+					tbl14["BF New UI"] = false
+					ApplyBloxFruitsUIStyle("Old")
+					v9:SetNotification({ "Morgan UI Styler", "Old UI Applied", "Classic Blox Fruits HUD style active!", 3, 0.5 })
+				elseif not tbl14["BF New UI"] then
+					RestoreBloxFruitsUI()
+				end
+			end)
+
+			result2:Toggle(BfUiSec, "Blox Fruits New UI Mode (Modern Glass)", "Rounded translucent glass HUD, neon accent strokes & modern Gotham typography", false, function(arg)
+				tbl14["BF New UI"] = (arg == true)
+				if arg then
+					tbl14["BF Old UI"] = false
+					ApplyBloxFruitsUIStyle("New")
+					v9:SetNotification({ "Morgan UI Styler", "New UI Applied", bfNewPaletteName .. " HUD active!", 3, 0.5 })
+				elseif not tbl14["BF Old UI"] then
+					RestoreBloxFruitsUI()
+				end
+			end)
+
+			result2:Button(BfUiSec, "Apply Old UI Now", "Immediately restyle Blox Fruits HUD to Classic Old UI", function()
+				tbl14["BF Old UI"] = true
+				tbl14["BF New UI"] = false
+				ApplyBloxFruitsUIStyle("Old")
+			end)
+
+			result2:Button(BfUiSec, "Apply New UI Now", "Immediately restyle Blox Fruits HUD to Modern New UI", function()
+				tbl14["BF New UI"] = true
+				tbl14["BF Old UI"] = false
+				ApplyBloxFruitsUIStyle("New")
+			end)
+
+			result2:Button(BfUiSec, "Restore Original Blox Fruits UI", "Revert all HUD colors, fonts, corners & borders back to default", function()
+				RestoreBloxFruitsUI()
+				v9:SetNotification({ "Morgan UI Styler", "Default UI Restored", "Original Blox Fruits interface restored.", 3, 0.5 })
+			end)
+
+			-- Re-apply chosen HUD style automatically after respawn
+			if localPlayer then
+				localPlayer.CharacterAdded:Connect(function()
+					if bfUiMode == "Old" or bfUiMode == "New" then
+						task.wait(1.0)
+						if bfUiMode == "Old" or bfUiMode == "New" then
+							ApplyBloxFruitsUIStyle(bfUiMode)
+						end
+					end
+				end)
+			end
+		end
+	end
+
 end
 local function MorganMod_M35Config(M)
 	local v9, result2, T, v18, tbl4, tbl5, tbl6, tbl14, tbl16, tbl18, localPlayer, MorganSanitizeCfgName, n2 = M.v9, M.result2, M.T, M.v18, M.tbl4, M.tbl5, M.tbl6, M.tbl14, M.tbl16, M.tbl18, M.localPlayer, M.MorganSanitizeCfgName, M.n2
