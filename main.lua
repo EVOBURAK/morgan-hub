@@ -6276,21 +6276,59 @@ local function MorganInitCore2(M)
 	end
 
 	local str2 = tostring(localPlayer.UserId):sub(2, 4) .. "078da"
+	local str2Registered = false
+	local cachedCombatThread = nil
+	local lastFn11Scan = 0
+
+	local function ensureAttackRemotes()
+		if tbl6 and not tbl6.Net then
+			local mods = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Modules")
+			tbl6.Net = mods and mods:FindFirstChild("Net") or nil
+		end
+		if tbl6 and tbl6.Net then
+			tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
+			tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
+			tbl7.ShootGunEvent = tbl7.ShootGunEvent or tbl6.Net:FindFirstChild("RE/ShootGunEvent")
+		end
+		if tbl7.RegisterHit and not str2Registered then
+			str2Registered = true
+			pcall(function()
+				tbl7.RegisterHit:FireServer(str2)
+			end)
+		end
+		return tbl7.RegisterAttack, tbl7.RegisterHit
+	end
 
 	local function fn11()
+		if cachedCombatThread and type(cachedCombatThread) == "thread" and coroutine.status(cachedCombatThread) == "suspended" then
+			return cachedCombatThread
+		end
+		local nowS = tick()
+		if nowS - lastFn11Scan < 2.0 then
+			return nil
+		end
+		lastFn11Scan = nowS
+		if type(getupvalues) ~= "function" then
+			return nil
+		end
 		local ok3, result3 = pcall(function()
 			local global = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Global")
-
 			if global then
-				for _, v19 in pairs(getupvalues(require(global).SendHitsToServer)) do
-					if type(v19) == "thread" and coroutine.status(v19) ~= "dead" then
-						return v19
+				local mod = require(global)
+				if mod and type(mod.SendHitsToServer) == "function" then
+					for _, v19 in pairs(getupvalues(mod.SendHitsToServer)) do
+						if type(v19) == "thread" and coroutine.status(v19) ~= "dead" then
+							return v19
+						end
 					end
 				end
 			end
 		end)
-
-		return ok3 and result3 or nil
+		if ok3 and result3 then
+			cachedCombatThread = result3
+			return result3
+		end
+		return nil
 	end
 
 	local tbl23
@@ -6311,7 +6349,8 @@ local function MorganInitCore2(M)
 			local ok3, result3 = pcall(function()
 				local now2 = tick()
 				local last = tbl23.__m1State.last or 0
-				if now2 - last < 0.065 then
+				local minDelay = math.clamp((tonumber(tbl14["Fast Attack Delay"]) or 4.8) / 100, 0.032, 0.18)
+				if now2 - last < minDelay then
 					return
 				end
 
@@ -6329,18 +6368,13 @@ local function MorganInitCore2(M)
 				end
 
 				-- Enforce M1 Fruit whitelist (Light, Ice, Portal, Creation, Kitsune, Dragon, Yeti, Tiger, etc.; excludes Eagle)
-				local canUse, fruitTag = tbl18:CanUseFruitM1(equippedFruit, character)
+				local canUse = tbl18:CanUseFruitM1(equippedFruit, character)
 				if not canUse then
 					return
 				end
 
 				local delay_ = tbl23.__m1State.delay or 0
-				local delay_2
-				if now2 - last <= 0.85 then
-					delay_2 = (delay_ % 4) + 1
-				else
-					delay_2 = 1
-				end
+				local delay_2 = (now2 - last <= 0.95) and ((delay_ % 4) + 1) or 1
 
 				local primaryPart = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart
 				if not primaryPart then
@@ -6351,122 +6385,122 @@ local function MorganInitCore2(M)
 				local remote = (equippedFruit and equippedFruit:FindFirstChild("LeftClickRemote", true))
 					or character:FindFirstChild("LeftClickRemote", true)
 
-				-- Lazily verify attack remotes for M1 hit registration
-				if tbl6 and tbl6.Net then
-					tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
-					tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
-				end
+				local regAtk, regHit = ensureAttackRemotes()
 
-				-- Find closest living enemy, SeaBeast, or nearby player within 125 studs
-				local bestTargetPart = nil
-				local bestTargetModel = nil
-				local bestDistSq = 15625
+				-- Gather living enemies, SeaBeasts, and opt-in PvP targets within 125 studs
+				local candidates = {}
+				local maxDistSq = 15625
 
 				local function isTargetAlive(model)
 					if not model or model == character or not model.Parent then return false end
 					if model:FindFirstChildOfClass("ForceField") then return false end
-					if tbl18 and tbl18:IsEntityAlive(model) then return true end
 					local hum = model:FindFirstChildOfClass("Humanoid")
-					if hum and hum.Health > 0 then return true end
+					if hum then return hum.Health > 0 end
 					local hpVal = model:FindFirstChild("Health")
-					if hpVal and tonumber(hpVal.Value) and tonumber(hpVal.Value) > 0 then return true end
+					if hpVal and hpVal:IsA("ValueBase") then
+						local v = tonumber(hpVal.Value)
+						return v ~= nil and v > 0
+					end
 					return false
 				end
 
-				local function scanFolder(folder)
-					if not folder then
-						return
-					end
+				local function scanFolder(folder, isCharFolder)
+					if not folder then return end
 					local children = folder:GetChildren()
 					for i = 1, #children do
 						local v19 = children[i]
 						if isTargetAlive(v19) then
-							local tp = v19:FindFirstChild("HumanoidRootPart") or v19.PrimaryPart or v19:FindFirstChild("Head") or v19:FindFirstChildWhichIsA("BasePart")
-							if tp then
-								local dx = tp.Position.X - position.X
-								local dy = tp.Position.Y - position.Y
-								local dz = tp.Position.Z - position.Z
-								local dSq = dx * dx + dy * dy + dz * dz
-								if dSq < bestDistSq then
-									bestDistSq = dSq
-									bestTargetPart = tp
-									bestTargetModel = v19
+							local skip = false
+							if isCharFolder then
+								if tbl18.IsInSafeZone and tbl18:IsInSafeZone(v19) then
+									skip = true
+								elseif tbl14["PvP Team Check"] ~= false and localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
+									local cPlr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(v19)
+									if cPlr and cPlr.Team == localPlayer.Team then skip = true end
+								end
+							end
+							if not skip then
+								local tp = v19:FindFirstChild("HumanoidRootPart") or v19.PrimaryPart or v19:FindFirstChild("Head") or v19:FindFirstChildWhichIsA("BasePart")
+								if tp then
+									local dx = tp.Position.X - position.X
+									local dy = tp.Position.Y - position.Y
+									local dz = tp.Position.Z - position.Z
+									local dSq = dx * dx + dy * dy + dz * dz
+									if dSq < maxDistSq then
+										candidates[#candidates + 1] = { model = v19, part = tp, dSq = dSq }
+									end
 								end
 							end
 						end
 					end
 				end
 
-				scanFolder(tbl6.Enemies)
-				scanFolder(tbl5.Workspace and tbl5.Workspace:FindFirstChild("SeaBeasts"))
-				local pvpM1Allowed = tbl14["PvP Auto M1"] and (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"] or tbl14["Auto Kill Player After Trial"])
-				if not bestTargetPart and pvpM1Allowed and tbl6.Characters then
-					for _, plrChar in ipairs(tbl6.Characters:GetChildren()) do
-						if plrChar ~= character and isTargetAlive(plrChar) and not (tbl18.IsInSafeZone and tbl18:IsInSafeZone(plrChar)) then
-							local tp = plrChar:FindFirstChild("HumanoidRootPart") or plrChar.PrimaryPart or plrChar:FindFirstChild("Head")
-							if tp then
-								local dSq = (tp.Position - position).Magnitude ^ 2
-								if dSq < bestDistSq then
-									bestDistSq = dSq
-									bestTargetPart = tp
-									bestTargetModel = plrChar
-								end
-							end
-						end
-					end
+				scanFolder(tbl6.Enemies or (tbl5.Workspace and tbl5.Workspace:FindFirstChild("Enemies")), false)
+				scanFolder(tbl5.Workspace and tbl5.Workspace:FindFirstChild("SeaBeasts"), false)
+				local pvpM1Allowed = (tbl14["PvP Auto M1"] == true) or (tbl14["Auto Kill Player After Trial"] == true)
+				if pvpM1Allowed then
+					scanFolder(tbl6.Characters or (tbl5.Workspace and tbl5.Workspace:FindFirstChild("Characters")), true)
 				end
 
-				if not bestTargetPart then
+				if #candidates == 0 then
 					return
 				end
+
+				table.sort(candidates, function(a, b) return a.dSq < b.dSq end)
+				local primary = candidates[1]
+				local bestTargetPart = primary.part
+				local bestTargetModel = primary.model
+				local bestDistSq = primary.dSq
 
 				tbl23.__m1State.last = now2
 				tbl23.__m1State.delay = delay_2
 
-				-- Aim ReplicatedStorage.Mouse + Player Mouse so directional Fruit M1s lock squarely onto target
 				local aimPos = bestTargetPart.Position
+				local dir = (aimPos - position)
+				local unitDir = (dir.Magnitude > 0.001) and dir.Unit or primaryPart.CFrame.LookVector
+
+				-- Aim ReplicatedStorage.Mouse with both Position & LookVector so directional Fruit M1s lock squarely onto target
 				pcall(function()
 					local mouseMod = tbl5.ReplicatedStorage and tbl5.ReplicatedStorage:FindFirstChild("Mouse")
 					local Mouse = mouseMod and require(mouseMod)
 					if Mouse then
-						Mouse.Hit = CFrame.new(aimPos)
+						Mouse.Hit = CFrame.new(aimPos, aimPos + unitDir)
 						Mouse.Target = bestTargetPart
 					end
 				end)
-
-				local dir = (aimPos - position)
-				local unitDir = (dir.Magnitude > 0.001) and dir.Unit or primaryPart.CFrame.LookVector
 
 				if remote then
 					if remote:IsA("RemoteEvent") then
 						pcall(function() remote:FireServer(unitDir, delay_2) end)
 					elseif remote:IsA("RemoteFunction") then
 						task.spawn(function()
-							pcall(function()
-								remote:InvokeServer(unitDir, delay_2)
-							end)
+							pcall(function() remote:InvokeServer(unitDir, delay_2) end)
 						end)
 					end
 				end
 
-				-- Trigger Tool activation + accurate screen-projected click for spear/trident/projectile M1 fruits
+				-- Trigger Tool activation (throttled to avoid animation lock)
 				if equippedFruit and equippedFruit:IsA("Tool") and equippedFruit.Parent == character then
-					pcall(function()
-						equippedFruit:Activate()
-					end)
+					if now2 - (tbl23.__m1State.lastActivate or 0) >= 0.16 then
+						tbl23.__m1State.lastActivate = now2
+						pcall(function() equippedFruit:Activate() end)
+					end
 				end
 
-				-- Register direct server melee/fruit M1 hit when within strike radius (Buddha, Blade, Dragon, Kitsune, Yeti, Light, Ice, Gas, Dough)
-				if bestTargetModel and bestDistSq <= 11025 and tbl7.RegisterAttack and tbl7.RegisterHit then
+				-- Multi-target server M1 hit registration (up to 6 nearby enemies)
+				if bestTargetModel and bestDistSq <= 13225 and regAtk and regHit then
+					local extraHits = {}
+					local limit = math.min(#candidates, 6)
+					for i = 2, limit do
+						if candidates[i].dSq <= 13225 then
+							extraHits[#extraHits + 1] = { candidates[i].model, candidates[i].part }
+						end
+					end
 					pcall(function()
-						tbl7.RegisterAttack:FireServer(0)
-						local hitHead = bestTargetModel:FindFirstChild("Head") or bestTargetPart
-						local hitList = { { bestTargetModel, hitHead } }
-						tbl7.RegisterHit:FireServer(hitHead, hitList, nil, str2)
+						regAtk:FireServer(0)
+						regHit:FireServer(bestTargetPart, extraHits, nil, str2)
 					end)
 				end
-
-				-- Note: Physical screen-space cursor clicking removed so mouse never hijacks onto players or UI buttons.
 			end)
 
 			if not ok3 then
@@ -6497,50 +6531,74 @@ local function MorganInitCore2(M)
 	coroutine.resume(thread)
 
 	tbl23.GetHits = function(arg, arg2)
-		local tbl24 = {}
+		local raw = {}
 		local character = localPlayer.Character
 		local humanoidRootPart = character and (character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart)
 		if not humanoidRootPart then
-			return tbl24
+			return raw
 		end
-		local maxDist = arg2 or 95
+		local maxDist = arg2 or 100
+		local myPos = humanoidRootPart.Position
 
-		local foldersToScan = { workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("SeaBeasts") }
-		local allowPlayerHits = tbl14["PvP Auto M1"] and (tbl14["Auto Farm Bounty"] or tbl14["Auto Kill Target Player"] or tbl14["Auto Kill Player After Trial"])
+		local foldersToScan = { tbl6.Enemies or workspace:FindFirstChild("Enemies"), workspace:FindFirstChild("SeaBeasts") }
+		local allowPlayerHits = (tbl14["PvP Auto M1"] == true) or (tbl14["Auto Kill Player After Trial"] == true)
 		if allowPlayerHits then
-			table.insert(foldersToScan, workspace:FindFirstChild("Characters"))
+			table.insert(foldersToScan, tbl6.Characters or workspace:FindFirstChild("Characters"))
 		end
 
 		for _, v19 in ipairs(foldersToScan) do
 			if v19 then
 				local isCharFolder = (v19.Name == "Characters")
 				for _, child in ipairs(v19:GetChildren()) do
-					local humanoid = child:FindFirstChildOfClass("Humanoid")
-					local sbHp = child:FindFirstChild("Health")
-					local alive = (humanoid and humanoid.Health > 0) or (sbHp and tonumber(sbHp.Value) and tonumber(sbHp.Value) > 0)
-					local humanoidRootPart2 = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChildWhichIsA("BasePart")
-					local safeBlocked = isCharFolder and tbl18.IsInSafeZone and tbl18:IsInSafeZone(child)
-
-					if child ~= character and alive and not safeBlocked and humanoidRootPart2 and (humanoidRootPart2.Position - humanoidRootPart.Position).Magnitude <= maxDist then
-						local insert = table.insert
-						local tbl25 = {}
-						local head = child:FindFirstChild("Head") or humanoidRootPart2
-						tbl25[1] = child
-						tbl25[2] = head
-						insert(tbl24, tbl25)
+					if child ~= character and not child:FindFirstChildOfClass("ForceField") then
+						local humanoid = child:FindFirstChildOfClass("Humanoid")
+						local sbHp = not humanoid and child:FindFirstChild("Health") or nil
+						local alive = (humanoid and humanoid.Health > 0) or (sbHp and sbHp:IsA("ValueBase") and tonumber(sbHp.Value) and tonumber(sbHp.Value) > 0)
+						if alive then
+							local skip = false
+							if isCharFolder then
+								if tbl18.IsInSafeZone and tbl18:IsInSafeZone(child) then
+									skip = true
+								elseif tbl14["PvP Team Check"] ~= false and localPlayer.Team and tostring(localPlayer.Team) == "Marines" then
+									local cPlr = tbl5.Players and tbl5.Players:GetPlayerFromCharacter(child)
+									if cPlr and cPlr.Team == localPlayer.Team then skip = true end
+								end
+							end
+							if not skip then
+								local hitPart = child:FindFirstChild("HumanoidRootPart") or child.PrimaryPart or child:FindFirstChild("Head") or child:FindFirstChildWhichIsA("BasePart")
+								if hitPart then
+									local dist = (hitPart.Position - myPos).Magnitude
+									if dist <= maxDist then
+										raw[#raw + 1] = { child, hitPart, dist }
+									end
+								end
+							end
+						end
 					end
 				end
 			end
 		end
 
+		if #raw > 1 then
+			table.sort(raw, function(a, b) return a[3] < b[3] end)
+		end
+
+		local tbl24 = {}
+		local cap = math.min(#raw, 8)
+		for i = 1, cap do
+			tbl24[i] = { raw[i][1], raw[i][2] }
+		end
 		return tbl24
 	end
 
+	tbl23.__meleeStep = 0
+	tbl23.__lastToolActivate = 0
 	tbl23.ExecuteAttack = function(arg, allowFruitOrTransformed)
 		local character = localPlayer.Character
 		if not character then
 			return
 		end
+		local hrp = character:FindFirstChild("HumanoidRootPart") or character.PrimaryPart
 		local tool = character:FindFirstChildOfClass("Tool")
 		local isFruit = tool and isBloxFruitTool(tool)
 		if isFruit and not tbl18:CanUseFruitM1(tool, character) then
@@ -6550,38 +6608,66 @@ local function MorganInitCore2(M)
 		if not validTool and not allowFruitOrTransformed then
 			return
 		end
-		if tbl6 and tbl6.Net then
-			tbl7.RegisterAttack = tbl7.RegisterAttack or tbl6.Net:FindFirstChild("RE/RegisterAttack")
-			tbl7.RegisterHit = tbl7.RegisterHit or tbl6.Net:FindFirstChild("RE/RegisterHit")
-		end
-		if not (tbl7.RegisterAttack and tbl7.RegisterHit) then
+
+		local regAtk, regHit = ensureAttackRemotes()
+		if not (regAtk and regHit) then
 			return
 		end
-		local hits = arg:GetHits(allowFruitOrTransformed and 95 or 80)
 
-		if #hits > 0 then
-			tbl7.RegisterAttack:FireServer(0)
-			local firstEntry = hits[1]
-			local v19 = firstEntry and firstEntry[2]
-			local otherHits = {}
-			for i = 2, #hits do
-				otherHits[#otherHits + 1] = hits[i]
-			end
-			local v20 = fn11()
-			if not v20 and thread and coroutine.status(thread) == "suspended" then
-				v20 = thread
-			end
+		local hits = arg:GetHits(allowFruitOrTransformed and 110 or 90)
+		if #hits == 0 then
+			return
+		end
 
-			if v20 and coroutine.status(v20) == "suspended" then
-				local okRes, coOk = pcall(function()
-					return (coroutine.resume(v20, v19, otherHits))
+		local firstEntry = hits[1]
+		local v19 = firstEntry and firstEntry[2]
+		if not v19 then return end
+
+		local otherHits = {}
+		for i = 2, #hits do
+			otherHits[#otherHits + 1] = hits[i]
+		end
+
+		-- Lower client cooldown attributes & support LeftClickRemote on modern Melee/Sword tools (Dragonheart, Sanguine Art, Shark Anchor)
+		if tool and not isFruit then
+			pcall(function()
+				if tool:GetAttribute("AttackCooldown") ~= nil then tool:SetAttribute("AttackCooldown", 0.03) end
+				if tool:GetAttribute("Cooldown") ~= nil then tool:SetAttribute("Cooldown", 0.03) end
+			end)
+			local lcr = tool:FindFirstChild("LeftClickRemote", true)
+			if lcr and hrp then
+				arg.__meleeStep = ((arg.__meleeStep or 0) % 4) + 1
+				local d = v19.Position - hrp.Position
+				local uDir = (d.Magnitude > 0.001) and d.Unit or hrp.CFrame.LookVector
+				pcall(function()
+					if lcr:IsA("RemoteEvent") then
+						lcr:FireServer(uDir, arg.__meleeStep)
+					end
 				end)
-				if (not okRes or not coOk) and v19 then
-					tbl7.RegisterHit:FireServer(v19, otherHits, nil, str2)
-				end
-			elseif v19 then
-				tbl7.RegisterHit:FireServer(v19, otherHits, nil, str2)
 			end
+			local nowA = tick()
+			if nowA - (arg.__lastToolActivate or 0) >= 0.22 then
+				arg.__lastToolActivate = nowA
+				pcall(function() tool:Activate() end)
+			end
+		end
+
+		pcall(function() regAtk:FireServer(0) end)
+
+		local v20 = fn11()
+		if not v20 and thread and coroutine.status(thread) == "suspended" then
+			v20 = thread
+		end
+
+		if v20 and coroutine.status(v20) == "suspended" then
+			local okRes, coOk = pcall(function()
+				return (coroutine.resume(v20, v19, otherHits))
+			end)
+			if not okRes or not coOk then
+				pcall(function() regHit:FireServer(v19, otherHits, nil, str2) end)
+			end
+		else
+			pcall(function() regHit:FireServer(v19, otherHits, nil, str2) end)
 		end
 	end
 
@@ -6823,7 +6909,9 @@ local function MorganInitCore2(M)
 					tbl23:ExecuteAttack(true)
 				end
 			elseif tool and tool.ToolTip ~= "Gun" then
-				tbl23:ExecuteAttack(false)
+				if tbl14["Fast Attack"] then
+					tbl23:ExecuteAttack(false)
+				end
 			elseif tool and tool.ToolTip == "Gun" then
 				if tbl14["Fast Attack"] and not (tbl14["Fast Dragon Storm Attack"] or tbl14["Inf Dragon Storm Attack"]) then
 					tbl23:ExecuteGunAttack(tool)
@@ -9200,13 +9288,36 @@ local function MorganMod_CombatHome(M)
 	if tbl14["Fruit M1 Attack"] == nil then
 		tbl14["Fruit M1 Attack"] = true
 	end
+	if tbl14["Fast Attack"] == nil then
+		tbl14["Fast Attack"] = true
+	end
+	if tonumber(tbl14["Fast Attack Delay"]) == nil or tonumber(tbl14["Fast Attack Delay"]) < 2.5 then
+		tbl14["Fast Attack Delay"] = 4.8
+	end
 
-	result2:Toggle(Configuration, "Fast Attack", "Faster attack speed", true, function(arg)
+	result2:Toggle(Configuration, "Fast Attack", "High-speed multi-target Melee, Sword & Gun attack", true, function(arg)
 		tbl16:SetSave("Fast Attack", arg)
 	end)
 
-	result2:Toggle(Configuration, "Fruit M1 Attack", "Light, Ice, Portal, Creation & all M1 fruits (Excludes Eagle)", true, function(arg)
+	result2:Toggle(Configuration, "Fruit M1 Attack", "Multi-hit M1 for Light, Ice, Portal, Creation, Dragon, Kitsune, Yeti & more (Excludes Eagle)", true, function(arg)
 		tbl16:SetSave("Fruit M1 Attack", arg)
+	end)
+
+	result2:Dropdown(Configuration, "Fast Attack Speed", "Lower ms = faster hits (48ms recommended to avoid server rate-limit drops)", false, { "Ultra Fast (35ms)", "Super Fast (48ms)", "Balanced Safe (75ms)", "Legit Fast (115ms)" }, { "Super Fast (48ms)" }, function(arg)
+		local s = tostring(arg or "")
+		if string.find(s, "35", 1, true) then
+			tbl14["Fast Attack Delay"] = 3.5
+		elseif string.find(s, "75", 1, true) then
+			tbl14["Fast Attack Delay"] = 7.5
+		elseif string.find(s, "115", 1, true) then
+			tbl14["Fast Attack Delay"] = 11.5
+		else
+			tbl14["Fast Attack Delay"] = 4.8
+		end
+	end)
+
+	result2:Toggle(Configuration, "Fast Attack Hit Players (PvP)", "Opt-in: also hit nearby enemy players with Fast M1 (skips SafeZone & teammates)", false, function(arg)
+		tbl14["PvP Auto M1"] = (arg == true)
 	end)
 
 	result2:Toggle(Configuration, "Auto Switch Fruit M1", "Auto-equip supported M1 Fruit while farming (Skips Eagle)", false, function(arg)
@@ -9214,18 +9325,11 @@ local function MorganMod_CombatHome(M)
 	end)
 
 	tbl4.__spawn(function()
-		local v21 = nil
 		local n6 = 0
-
-		while task.wait() do
-			if (tbl14["Fast Attack"] or tbl14["Fruit M1 Attack"]) and not v9.Unloaded then
-				local n7 = (tbl14["Fast Attack Delay"] or 1) / 100
-
-				if n7 ~= v21 then
-					n6 = 0
-					v21 = n7
-				end
-
+		while task.wait(0.016) do
+			if v9.Unloaded then break end
+			if tbl14["Fast Attack"] or tbl14["Fruit M1 Attack"] then
+				local n7 = math.clamp((tonumber(tbl14["Fast Attack Delay"]) or 4.8) / 100, 0.032, 0.25)
 				if tick() - n6 >= n7 then
 					n6 = tick()
 					tbl18:ExecuteBladeHits()
