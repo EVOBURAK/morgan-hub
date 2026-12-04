@@ -967,36 +967,187 @@ local function MorganCreateFallbackLib()
 		tabSearchBox.ZIndex = 7
 
 		local isTouchDevice = pcall(function() return UserInputService.TouchEnabled end) and UserInputService.TouchEnabled or false
+		local scrollSyncRegistry = {}
+		local function getEffectiveUIScale(guiObj)
+			local total = 1
+			pcall(function()
+				local cur = guiObj
+				local guard = 0
+				while cur and guard < 24 do
+					guard += 1
+					if cur:IsA("ScreenGui") then break end
+					for _, ch in ipairs(cur:GetChildren()) do
+						if ch:IsA("UIScale") then
+							local s = tonumber(ch.Scale) or 1
+							if s > 0.05 then
+								total = total * s
+							end
+						end
+					end
+					cur = cur.Parent
+				end
+			end)
+			return math.clamp(total, 0.25, 4)
+		end
+
+		local function refreshAllScrolls()
+			for i = #scrollSyncRegistry, 1, -1 do
+				local fn = scrollSyncRegistry[i]
+				if type(fn) == "function" then
+					pcall(fn)
+				end
+			end
+		end
+		lib._RefreshAllScrolls = refreshAllScrolls
+
 		local function bindReliableScroll(sf, layout, extraPad, thickness)
 			if not (sf and layout) then return function() end end
 			sf.AutomaticCanvasSize = Enum.AutomaticSize.None
 			sf.ScrollingDirection = Enum.ScrollingDirection.Y
-			sf.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+			sf.ElasticBehavior = Enum.ElasticBehavior.Never
 			sf.ScrollingEnabled = true
+			sf.ClipsDescendants = true
 			sf.Active = true
-			sf.ScrollBarThickness = thickness or (isTouchDevice and 7 or 6)
-			sf.ScrollBarImageTransparency = 0.14
+			sf.ScrollBarThickness = thickness or (isTouchDevice and 9 or 7)
+			sf.ScrollBarImageTransparency = 0.12
 			local padPx = tonumber(extraPad) or 48
+			local uiPad = sf:FindFirstChildOfClass("UIPadding")
+			local padTopPx = uiPad and uiPad.PaddingTop.Offset or 0
+			local padBotPx = uiPad and uiPad.PaddingBottom.Offset or 0
+			local listGapPx = (layout:IsA("UIListLayout") and layout.Padding.Offset) or 0
+
+			local function getLogicalContentHeight()
+				local scale = getEffectiveUIScale(sf)
+				local layoutH = (layout.AbsoluteContentSize.Y or 0) / scale
+				local childSum = 0
+				local visCount = 0
+				for _, ch in ipairs(sf:GetChildren()) do
+					if ch:IsA("GuiObject") and ch.Visible then
+						visCount += 1
+						local chH = ch.AbsoluteSize.Y / scale
+						if chH < 1 and ch.Size.Y.Offset > 0 then
+							chH = ch.Size.Y.Offset
+						end
+						childSum += chH
+					end
+				end
+				if visCount > 1 then
+					childSum += (visCount - 1) * listGapPx
+				end
+				local rawH = math.max(layoutH, childSum)
+				return math.ceil(rawH + padTopPx + padBotPx + padPx)
+			end
+
+			local function getMaxCanvasY()
+				local scale = getEffectiveUIScale(sf)
+				local viewH = (sf.AbsoluteWindowSize.Y > 0 and sf.AbsoluteWindowSize.Y or sf.AbsoluteSize.Y) / scale
+				local canvasH = sf.CanvasSize.Y.Offset
+				return math.max(0, canvasH - viewH)
+			end
+
 			local function sync()
 				pcall(function()
-					local h = math.ceil(layout.AbsoluteContentSize.Y)
-					sf.CanvasSize = UDim2.fromOffset(0, math.max(0, h + padPx))
+					if not sf or not sf.Parent then return end
+					local totalH = math.max(0, getLogicalContentHeight())
+					sf.CanvasSize = UDim2.fromOffset(0, totalH)
+					local maxY = getMaxCanvasY()
+					if sf.CanvasPosition.Y > maxY then
+						sf.CanvasPosition = Vector2.new(0, maxY)
+					elseif sf.CanvasPosition.Y < 0 then
+						sf.CanvasPosition = Vector2.new(0, 0)
+					end
 				end)
 			end
+
+			-- Reliable MouseWheel handler (fixes BlueStacks / Android emulators & buttons eating wheel)
+			sf.InputChanged:Connect(function(inp)
+				if inp.UserInputType == Enum.UserInputType.MouseWheel and sf.Visible and sf.ScrollingEnabled then
+					pcall(function()
+						local dz = tonumber(inp.Position.Z) or 0
+						if dz == 0 then return end
+						local beforeY = sf.CanvasPosition.Y
+						local step = -dz * 54
+						task.defer(function()
+							if not (sf and sf.Parent) then return end
+							-- Only apply if native engine didn't already move CanvasPosition
+							if math.abs(sf.CanvasPosition.Y - beforeY) < 2 then
+								local nextY = math.clamp(beforeY + step, 0, getMaxCanvasY())
+								sf.CanvasPosition = Vector2.new(0, nextY)
+							end
+						end)
+					end)
+				end
+			end)
+
+			-- Reliable vertical touch / drag-scroll fallback for BlueStacks when dragging over TextButtons
+			local dragActive, dragStartPos, dragLastY, dragNativeStartY = false, nil, 0, 0
+			local function isPointInsideSf(pos)
+				local ap = sf.AbsolutePosition
+				local as = sf.AbsoluteSize
+				return pos.X >= ap.X and pos.X <= (ap.X + as.X) and pos.Y >= ap.Y and pos.Y <= (ap.Y + as.Y)
+			end
+			if UserInputService then
+				UserInputService.InputBegan:Connect(function(inp)
+					if not (sf and sf.Parent and sf.Visible and sf.ScrollingEnabled) then return end
+					if inp.UserInputType ~= Enum.UserInputType.Touch then return end
+					if isPointInsideSf(inp.Position) then
+						dragActive = true
+						dragStartPos = inp.Position
+						dragLastY = inp.Position.Y
+						dragNativeStartY = sf.CanvasPosition.Y
+					end
+				end)
+				UserInputService.InputChanged:Connect(function(inp)
+					if not dragActive or inp.UserInputType ~= Enum.UserInputType.Touch then return end
+					if not (sf and sf.Parent and sf.Visible) then dragActive = false return end
+					local totalDx = math.abs(inp.Position.X - dragStartPos.X)
+					local totalDy = math.abs(inp.Position.Y - dragStartPos.Y)
+					-- Yield to horizontal sliders
+					if totalDx > totalDy * 1.15 and totalDx > 10 then
+						dragActive = false
+						return
+					end
+					if totalDy > 10 then
+						local scale = getEffectiveUIScale(sf)
+						local dy = (dragLastY - inp.Position.Y) / scale
+						dragLastY = inp.Position.Y
+						local curY = sf.CanvasPosition.Y
+						-- Only intervene if native scroll stayed stuck near start position
+						if math.abs(curY - dragNativeStartY) < 2 then
+							local nextY = math.clamp(curY + dy, 0, getMaxCanvasY())
+							sf.CanvasPosition = Vector2.new(0, nextY)
+							dragNativeStartY = nextY
+						end
+					end
+				end)
+				UserInputService.InputEnded:Connect(function(inp)
+					if inp.UserInputType == Enum.UserInputType.Touch then
+						dragActive = false
+					end
+				end)
+			end
+
 			layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(sync)
+			sf:GetPropertyChangedSignal("AbsoluteSize"):Connect(function() task.defer(sync) end)
 			sf.ChildAdded:Connect(function(ch)
 				if ch:IsA("GuiObject") then
 					pcall(function()
 						ch:GetPropertyChangedSignal("AbsoluteSize"):Connect(sync)
+						ch:GetPropertyChangedSignal("Visible"):Connect(sync)
 					end)
 				end
 				task.defer(sync)
 			end)
 			sf.ChildRemoved:Connect(function() task.defer(sync) end)
 			sf:GetPropertyChangedSignal("Visible"):Connect(function()
-				if sf.Visible then task.defer(sync) end
+				if sf.Visible then
+					task.defer(sync)
+					task.delay(0.08, sync)
+				end
 			end)
+			table.insert(scrollSyncRegistry, sync)
 			task.defer(sync)
+			task.delay(0.15, sync)
 			return sync
 		end
 		lib._BindReliableScroll = bindReliableScroll
@@ -1460,6 +1611,8 @@ local function MorganCreateFallbackLib()
 					scObj.Name = "MorganResponsiveScale"
 				end
 				scObj.Scale = clamped
+				task.defer(refreshAllScrolls)
+				task.delay(0.08, refreshAllScrolls)
 			end)
 		end
 		lib._SetUIGlass = function(alphaVal)
@@ -1952,6 +2105,7 @@ local function MorganCreateFallbackLib()
 				applyBreadcrumbLogo()
 				activeTabBreadcrumb.Position = UDim2.fromOffset(44, 0)
 				task.defer(syncPageCanvas)
+				task.delay(0.09, syncPageCanvas)
 				pcall(function()
 					TweenService:Create(page, TweenInfo.new(0.24, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
 						Position = UDim2.new(0, 0, 0, 0),
@@ -1984,6 +2138,9 @@ local function MorganCreateFallbackLib()
 				local sl = Instance.new("UIListLayout", sec)
 				sl.Padding = UDim.new(0, 6)
 				sl.SortOrder = Enum.SortOrder.LayoutOrder
+				sl:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+					task.defer(syncPageCanvas)
+				end)
 				local sp = Instance.new("UIPadding", sec)
 				sp.PaddingTop = UDim.new(0, 10)
 				sp.PaddingBottom = UDim.new(0, 10)
@@ -2579,11 +2736,16 @@ local function MorganCreateFallbackFuncs(libRef)
 		dPad.PaddingBottom = UDim.new(0, 8)
 		dPad.PaddingLeft = UDim.new(0, 4)
 		dPad.PaddingRight = UDim.new(0, 10)
-		dLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-			pcall(function()
-				drawer.CanvasSize = UDim2.fromOffset(0, math.ceil(dLayout.AbsoluteContentSize.Y) + 16)
+		local syncDrawerScroll = nil
+		if libRef and type(libRef._BindReliableScroll) == "function" then
+			syncDrawerScroll = libRef._BindReliableScroll(drawer, dLayout, 18, 6)
+		else
+			dLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+				pcall(function()
+					drawer.CanvasSize = UDim2.fromOffset(0, math.ceil(dLayout.AbsoluteContentSize.Y) + 18)
+				end)
 			end)
-		end)
+		end
 
 		local isOpen = false
 		local function rebuildOptions()
@@ -2625,8 +2787,16 @@ local function MorganCreateFallbackFuncs(libRef)
 					end
 				end)
 			end
-			local h = math.min(math.max(#opts, 1) * 29 + 8, 156)
-			drawer.Size = UDim2.new(1, 0, 0, h)
+			if isOpen then
+				local h = math.min(math.max(#opts, 1) * 29 + 12, 168)
+				drawer.Size = UDim2.new(1, 0, 0, h)
+				if syncDrawerScroll then task.defer(syncDrawerScroll) end
+			else
+				drawer.Size = UDim2.new(1, 0, 0, 0)
+			end
+			if libRef and type(libRef._RefreshAllScrolls) == "function" then
+				task.defer(libRef._RefreshAllScrolls)
+			end
 		end
 
 		headerBtn.MouseEnter:Connect(function()
@@ -2648,9 +2818,14 @@ local function MorganCreateFallbackFuncs(libRef)
 			if isOpen then
 				rebuildOptions()
 				drawer.Visible = true
+				if syncDrawerScroll then task.defer(syncDrawerScroll) end
 			else
 				drawer.Visible = false
 				drawer.Size = UDim2.new(1, 0, 0, 0)
+			end
+			if libRef and type(libRef._RefreshAllScrolls) == "function" then
+				task.defer(libRef._RefreshAllScrolls)
+				task.delay(0.06, libRef._RefreshAllScrolls)
 			end
 		end)
 
@@ -3319,6 +3494,10 @@ local function MorganInitCore1(M)
 							math.floor(math.clamp(curX, 8, math.max(8, w - visW - 8))),
 							math.floor(math.clamp(curY, 8, math.max(8, h - visH - 8)))
 						)
+					end
+					if v9 and type(v9._RefreshAllScrolls) == "function" then
+						task.defer(v9._RefreshAllScrolls)
+						task.delay(0.1, v9._RefreshAllScrolls)
 					end
 				end
 				MorganVisual.ApplyResponsiveScale = applyResponsiveScale
